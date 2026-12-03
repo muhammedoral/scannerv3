@@ -576,7 +576,7 @@ export default function App() {
             <div className="lock-badge">
               <LockIcon />
             </div>
-            <h1>ScannerV3 Yönetici Girişi</h1>
+            <h1>ELİFİM SANA AŞIĞIM GÜZELİMMMM YAVRUMMM</h1>
             <p>
               Bu güvenlik tarama platformu yalnızca yetkili proje sahibinin kullanımına
               açıktır. Devam etmek için yönetici erişim anahtarınızı girin.
