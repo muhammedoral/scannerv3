@@ -4,8 +4,8 @@ import {
   useEffect,
   useState,
   type FormEvent,
-  type PointerEvent,
 } from "react";
+import { ObsidianBubbleWave } from "./components/ObsidianBubbleWave";
 
 const ReportCharts = lazy(() => import("./ReportCharts"));
 
@@ -362,11 +362,11 @@ function RadialScore({ score }: { score: number | null }) {
 }
 
 export default function App() {
-  const [tapLights, setTapLights] = useState<{ id: number; x: number; y: number }[]>([]);
   const [authenticated, setAuthenticated] = useState(
     Boolean(sessionStorage.getItem(ADMIN_STORAGE_KEY)),
   );
   const [adminInput, setAdminInput] = useState("");
+  const [isKeyFocused, setIsKeyFocused] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
 
@@ -384,16 +384,6 @@ export default function App() {
   const [openFindings, setOpenFindings] = useState<Record<string, boolean>>({});
   const [copiedFinding, setCopiedFinding] = useState<string | null>(null);
   const [error, setError] = useState("");
-
-  function triggerTapLight(event: PointerEvent<HTMLElement>) {
-    const id = Date.now() + Math.random();
-    const x = event.clientX;
-    const y = event.clientY;
-    setTapLights((prev) => [...prev.slice(-4), { id, x, y }]);
-    window.setTimeout(() => {
-      setTapLights((prev) => prev.filter((item) => item.id !== id));
-    }, 850);
-  }
 
   async function handleAdminLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -650,20 +640,16 @@ export default function App() {
   /* ================== GİRİŞ PORTALI ================== */
   if (!authenticated) {
     return (
-      <main className="canvas canvas-center" onPointerDown={triggerTapLight}>
+      <main className="canvas canvas-center">
         <div className="dot-matrix" aria-hidden="true" />
         <div className="aurora-horizon" aria-hidden="true" />
-        <div className="tap-layer" aria-hidden="true">
-          {tapLights.map((light) => (
-            <span
-              className="tap-light"
-              key={light.id}
-              style={{ left: `${light.x}px`, top: `${light.y}px` }}
-            />
-          ))}
-        </div>
+        <ObsidianBubbleWave />
 
-        <section className="portal" aria-label="Yönetici erişimi">
+        <section
+          className="portal"
+          aria-label="Yönetici erişimi"
+          style={{ position: "relative", zIndex: 2 }}
+        >
           <div className="orbital-emblem" aria-hidden="true">
             <span className="orbit orbit-a" />
             <span className="orbit orbit-b" />
@@ -674,27 +660,40 @@ export default function App() {
 
           <span className="kicker">SCANNERV3 · AUTONOMOUS SECURITY ENGINE</span>
           <h1 className="portal-title">Erişim Doğrulaması</h1>
-          <p className="portal-sub">
-            Çoklu güvenlik tarama motoruna ve yapay zekâ raporlama hattına erişmek için
-            yönetici anahtarını girin.
-          </p>
 
-          <form className="portal-bar" onSubmit={handleAdminLogin}>
-            <span className="portal-bar-icon">
-              <KeyMark />
-            </span>
-            <input
-              autoComplete="current-password"
-              disabled={authBusy}
-              onChange={(e) => setAdminInput(e.target.value)}
-              placeholder="Yönetici erişim anahtarı"
-              type="password"
-              value={adminInput}
-            />
+          <form
+            className="portal-bar"
+            onSubmit={handleAdminLogin}
+            style={{
+              flexDirection: "column",
+              alignItems: "stretch",
+              gap: "12px",
+              padding: "14px",
+              borderRadius: "20px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", width: "100%" }}>
+              <span className="portal-bar-icon">
+                <KeyMark />
+              </span>
+              <input
+                autoComplete="current-password"
+                disabled={authBusy}
+                onChange={(e) => setAdminInput(e.target.value)}
+                onFocus={() => setIsKeyFocused(true)}
+                onBlur={() => setIsKeyFocused(false)}
+                placeholder={isKeyFocused ? "" : "Yönetici erişim anahtarı"}
+                type="password"
+                value={adminInput}
+                style={{ width: "100%" }}
+              />
+            </div>
+
             <button
               className="beam-btn"
               disabled={authBusy || !adminInput.trim()}
               type="submit"
+              style={{ width: "100%", justifyContent: "center" }}
             >
               <span className="beam-btn-inner">
                 <span>{authBusy ? "Doğrulanıyor" : "Giriş"}</span>
@@ -733,21 +732,13 @@ export default function App() {
   const isScanning = Boolean(scan && ["queued", "running"].includes(scan.status));
 
   return (
-    <main className="canvas" onPointerDown={triggerTapLight}>
+    <main className="canvas">
       <div className="dot-matrix" aria-hidden="true" />
       <div className="aurora-horizon" aria-hidden="true" />
-      <div className="tap-layer" aria-hidden="true">
-        {tapLights.map((light) => (
-          <span
-            className="tap-light"
-            key={light.id}
-            style={{ left: `${light.x}px`, top: `${light.y}px` }}
-          />
-        ))}
-      </div>
+      <ObsidianBubbleWave />
 
       {/* Yüzen Üst Şerit */}
-      <header className="floating-nav">
+      <header className="floating-nav" style={{ position: "relative", zIndex: 3 }}>
         <div className="nav-dock">
           <button className="brand-btn" onClick={resetAll} type="button">
             <span className="brand-glyph">
@@ -769,7 +760,7 @@ export default function App() {
         </div>
       </header>
 
-      <div className="stage">
+      <div className="stage" style={{ position: "relative", zIndex: 2 }}>
         {/* Hero + Raycast Tarzı Tek Parça Komuta Barı */}
         <section className={report ? "hero hero-compact" : "hero"}>
           {!report && (
