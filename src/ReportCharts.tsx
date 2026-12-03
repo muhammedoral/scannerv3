@@ -45,6 +45,9 @@ const SEVERITIES: Severity[] = [
   "unknown",
 ];
 
+const gridColor = "rgba(148, 163, 184, 0.14)";
+const tickColor = "#94a3b8";
+
 export default function ReportCharts({
   severity,
   owasp,
@@ -59,13 +62,30 @@ export default function ReportCharts({
           <Doughnut
             data={{
               labels: SEVERITIES,
-              datasets: [{
-                data: SEVERITIES.map((label) => severity[label]),
-                backgroundColor: ["#a63d50", "#c75d62", "#db9b42", "#58a27d", "#588db2", "#a4a8b7"],
-                borderWidth: 0,
-              }],
+              datasets: [
+                {
+                  data: SEVERITIES.map((label) => severity[label]),
+                  backgroundColor: [
+                    "#ef4444",
+                    "#f97316",
+                    "#eab308",
+                    "#10b981",
+                    "#38bdf8",
+                    "#64748b",
+                  ],
+                  borderColor: "#090d18",
+                  borderWidth: 2,
+                },
+              ],
             }}
-            options={{ plugins: { legend: { position: "bottom" } } }}
+            options={{
+              plugins: {
+                legend: {
+                  position: "bottom",
+                  labels: { color: "#cbd5e1", padding: 12 },
+                },
+              },
+            }}
           />
         </div>
         <div className="chart-card">
@@ -73,18 +93,30 @@ export default function ReportCharts({
           <Bar
             data={{
               labels: Object.keys(owasp),
-              datasets: [{
-                label: "Bulgu",
-                data: Object.values(owasp),
-                backgroundColor: "#7667d9",
-                borderRadius: 6,
-              }],
+              datasets: [
+                {
+                  label: "Bulgu",
+                  data: Object.values(owasp),
+                  backgroundColor: "#38bdf8",
+                  borderRadius: 6,
+                },
+              ],
             }}
             options={{
               indexAxis: "y",
               responsive: true,
               plugins: { legend: { display: false } },
-              scales: { x: { beginAtZero: true, ticks: { precision: 0 } } },
+              scales: {
+                x: {
+                  beginAtZero: true,
+                  ticks: { precision: 0, color: tickColor },
+                  grid: { color: gridColor },
+                },
+                y: {
+                  ticks: { color: tickColor },
+                  grid: { display: false },
+                },
+              },
             }}
           />
         </div>
@@ -97,19 +129,33 @@ export default function ReportCharts({
               labels: orderedHistory.map((entry) =>
                 new Date(entry.created_at).toLocaleDateString("tr-TR"),
               ),
-              datasets: [{
-                label: "Güvenlik puanı",
-                data: orderedHistory.map((entry) => entry.security_score),
-                borderColor: "#7667d9",
-                backgroundColor: "rgb(118 103 217 / 15%)",
-                fill: true,
-                tension: 0.25,
-              }],
+              datasets: [
+                {
+                  label: "Güvenlik puanı",
+                  data: orderedHistory.map((entry) => entry.security_score),
+                  borderColor: "#38bdf8",
+                  backgroundColor: "rgba(56, 189, 248, 0.16)",
+                  pointBackgroundColor: "#818cf8",
+                  fill: true,
+                  tension: 0.3,
+                },
+              ],
             }}
             options={{
               responsive: true,
               plugins: { legend: { display: false } },
-              scales: { y: { min: 0, max: 100 } },
+              scales: {
+                x: {
+                  ticks: { color: tickColor },
+                  grid: { color: gridColor },
+                },
+                y: {
+                  min: 0,
+                  max: 100,
+                  ticks: { color: tickColor },
+                  grid: { color: gridColor },
+                },
+              },
             }}
           />
         ) : (
