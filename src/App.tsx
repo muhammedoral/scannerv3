@@ -638,6 +638,7 @@ export default function App() {
   }
 
   /* ================== GİRİŞ PORTALI ================== */
+  /* ================== GİRİŞ PORTALI ================== */
   if (!authenticated) {
     return (
       <main className="canvas canvas-center">
@@ -661,18 +662,8 @@ export default function App() {
           <span className="kicker">BERSEZ</span>
           <h1 className="portal-title">Erişim Doğrulaması</h1>
 
-          <form
-            className="portal-bar"
-            onSubmit={handleAdminLogin}
-            style={{
-              flexDirection: "column",
-              alignItems: "stretch",
-              gap: "12px",
-              padding: "14px",
-              borderRadius: "20px",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", width: "100%" }}>
+          <form className="portal-form" onSubmit={handleAdminLogin}>
+            <div className="portal-bar">
               <span className="portal-bar-icon">
                 <KeyMark />
               </span>
@@ -685,15 +676,13 @@ export default function App() {
                 placeholder={isKeyFocused ? "" : "Yönetici erişim anahtarı"}
                 type="password"
                 value={adminInput}
-                style={{ width: "100%" }}
               />
             </div>
 
             <button
-              className="beam-btn"
-              disabled={authBusy || !adminInput.trim()}
+              className="beam-btn portal-submit-btn"
+              disabled={authBusy}
               type="submit"
-              style={{ width: "100%", justifyContent: "center" }}
             >
               <span className="beam-btn-inner">
                 <span>{authBusy ? "Doğrulanıyor" : "Giriş"}</span>
