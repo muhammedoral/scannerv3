@@ -118,23 +118,23 @@ const ADMIN_STORAGE_KEY = "scannerv3-admin-key";
 
 const SCAN_STATUS_LABELS: Record<ScanJob["status"], string> = {
   queued: "Kuyruğa Alındı",
-  running: "Tarama Devam Ediyor",
+  running: "Aktif Tarama Sürüyor",
   blocked: "Politika Nedeniyle Durduruldu",
   failed: "Tarama Başarısız",
-  completed: "Tarama Tamamlandı",
+  completed: "Denetim Tamamlandı",
 };
 
-const ENGINE_PIPELINE: { key: string; label: string; threshold: number }[] = [
-  { key: "nmap", label: "Nmap", threshold: 45 },
-  { key: "zap", label: "OWASP ZAP", threshold: 55 },
-  { key: "wapiti", label: "Wapiti", threshold: 65 },
-  { key: "nuclei", label: "Nuclei", threshold: 75 },
-  { key: "nikto", label: "Nikto", threshold: 82 },
-  { key: "fuzz", label: "ffuf", threshold: 88 },
-  { key: "cmseek", label: "CMSeeK", threshold: 94 },
-  { key: "shodan", label: "Shodan", threshold: 95 },
-  { key: "observatory", label: "Observatory", threshold: 96 },
-  { key: "sslyze", label: "SSLyze", threshold: 97 },
+const ENGINE_PIPELINE: { key: string; label: string; desc: string; threshold: number }[] = [
+  { key: "nmap", label: "Nmap", desc: "Port & Servis", threshold: 45 },
+  { key: "zap", label: "OWASP ZAP", desc: "Web & Spider", threshold: 55 },
+  { key: "wapiti", label: "Wapiti", desc: "Form & Param", threshold: 65 },
+  { key: "nuclei", label: "Nuclei", desc: "CVE Şablon", threshold: 75 },
+  { key: "nikto", label: "Nikto", desc: "Sunucu & Dizin", threshold: 82 },
+  { key: "fuzz", label: "ffuf", desc: "Gizli Yol", threshold: 88 },
+  { key: "cmseek", label: "CMSeeK", desc: "CMS Tespiti", threshold: 94 },
+  { key: "shodan", label: "Shodan", desc: "IP İstihbarat", threshold: 95 },
+  { key: "observatory", label: "Observatory", desc: "HTTP Başlık", threshold: 96 },
+  { key: "sslyze", label: "SSLyze", desc: "TLS / SSL", threshold: 97 },
 ];
 
 const ENGINE_TITLES: Record<string, string> = {
@@ -311,6 +311,71 @@ function ArrowIcon() {
   );
 }
 
+function SparkIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+      <path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3Z" />
+      <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" />
+    </svg>
+  );
+}
+
+function RadarIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="5" />
+      <path d="M12 12 18.5 5.5" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+    </svg>
+  );
+}
+
+function LayersIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+      <path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z" />
+      <path d="m3 12 9 4.5 9-4.5" />
+      <path d="m3 16.5 9 4.5 9-4.5" />
+    </svg>
+  );
+}
+
+function ScoreGauge({ score }: { score: number | null }) {
+  const safeScore = score === null ? 0 : Math.max(0, Math.min(100, score));
+  const radius = 38;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - (safeScore / 100) * circumference;
+  const tone =
+    score === null
+      ? "neutral"
+      : score >= 80
+        ? "good"
+        : score >= 50
+          ? "mid"
+          : "bad";
+
+  return (
+    <div className={`score-gauge gauge-${tone}`}>
+      <svg viewBox="0 0 96 96" aria-hidden="true">
+        <circle className="gauge-track" cx="48" cy="48" r={radius} />
+        <circle
+          className="gauge-fill"
+          cx="48"
+          cy="48"
+          r={radius}
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+        />
+      </svg>
+      <div className="gauge-value">
+        <strong>{score ?? "—"}</strong>
+        <span>/100</span>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [authenticated, setAuthenticated] = useState(
     Boolean(sessionStorage.getItem(ADMIN_STORAGE_KEY)),
@@ -328,6 +393,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [copiedFinding, setCopiedFinding] = useState<string | null>(null);
+  const [severityFilter, setSeverityFilter] = useState<Severity | "all">("all");
   const [error, setError] = useState("");
 
   async function handleAdminLogin(event: FormEvent<HTMLFormElement>) {
@@ -357,6 +423,7 @@ export default function App() {
     setDomain(null);
     setScan(null);
     setReport(null);
+    setSeverityFilter("all");
     setError("");
   }
 
@@ -410,6 +477,7 @@ export default function App() {
     })
       .then((loaded) => {
         setReport(loaded);
+        setSeverityFilter("all");
         request<ScanHistoryEntry[]>(`/api/v1/domains/${domain.id}/scans/history`, {
           headers: { "X-Domain-Key": ownerKey },
         })
@@ -428,6 +496,7 @@ export default function App() {
     setDomain(null);
     setScan(null);
     setReport(null);
+    setSeverityFilter("all");
     setAuthorizationConfirmed(false);
 
     try {
@@ -502,8 +571,12 @@ export default function App() {
     const reportElement = document.getElementById("scan-report-content");
     if (!report || !reportElement) return;
 
+    const previousFilter = severityFilter;
+    setSeverityFilter("all");
     setPdfBusy(true);
     setError("");
+
+    await new Promise((resolve) => window.setTimeout(resolve, 60));
     reportElement.classList.add("pdf-export");
     try {
       const { default: html2pdf } = await import("html2pdf.js");
@@ -526,6 +599,7 @@ export default function App() {
       setError(reason instanceof Error ? reason.message : "PDF oluşturulamadı.");
     } finally {
       reportElement.classList.remove("pdf-export");
+      setSeverityFilter(previousFilter);
       setPdfBusy(false);
     }
   }
@@ -562,40 +636,49 @@ export default function App() {
     setDomain(null);
     setScan(null);
     setReport(null);
+    setSeverityFilter("all");
     setAuthorizationConfirmed(false);
     setError("");
   }
 
   if (!authenticated) {
     return (
-      <main className="page">
-        <div className="glow glow-left" aria-hidden="true" />
-        <div className="glow glow-right" aria-hidden="true" />
+      <main className="page page-lock">
+        <div className="cyber-grid" aria-hidden="true" />
+        <div className="orb orb-1" aria-hidden="true" />
+        <div className="orb orb-2" aria-hidden="true" />
+
         <section className="lock-shell" aria-label="Yönetici erişim kilidi">
-          <div className="flow-card lock-card">
-            <div className="lock-badge">
-              <LockIcon />
+          <div className="vault-card">
+            <div className="vault-ring">
+              <div className="vault-badge">
+                <LockIcon />
+              </div>
             </div>
-            <h1>ELİFİM SANA AŞIĞIM GÜZELİMMMM YAVRUMMM</h1>
-            <p>
-              Bu güvenlik tarama platformu yalnızca yetkili proje sahibinin kullanımına
-              açıktır. Devam etmek için yönetici erişim anahtarınızı girin.
+            <span className="eyebrow">ScannerV3 · Güvenlik Komuta Merkezi</span>
+            <h1>Yetkili Erişim Doğrulaması</h1>
+            <p className="vault-desc">
+              Yapay zekâ destekli çoklu güvenlik tarama platformu yalnızca yetkili proje
+              sahibinin kullanımına açıktır.
             </p>
             <form className="lock-form" onSubmit={handleAdminLogin}>
               <input
                 autoComplete="current-password"
                 disabled={authBusy}
                 onChange={(e) => setAdminInput(e.target.value)}
-                placeholder="Yönetici erişim anahtarı"
+                placeholder="Yönetici erişim anahtarını girin..."
                 type="password"
                 value={adminInput}
               />
               <button
-                className="primary-cta"
+                className="cyber-btn cyber-btn-primary"
                 disabled={authBusy || !adminInput.trim()}
                 type="submit"
               >
-                {authBusy ? "Doğrulanıyor…" : "Kilidi Aç"}
+                <span>{authBusy ? "Doğrulanıyor…" : "Komuta Merkezini Aç"}</span>
+                <span className="btn-icon">
+                  <ArrowIcon />
+                </span>
               </button>
             </form>
             {authError && (
@@ -603,56 +686,79 @@ export default function App() {
                 {authError}
               </p>
             )}
+            <div className="vault-footer">
+              <span>10 Motor</span>
+              <span>·</span>
+              <span>OWASP Top 10</span>
+              <span>·</span>
+              <span>ISO 27005</span>
+            </div>
           </div>
         </section>
       </main>
     );
   }
 
-  const scoreTone =
-    report?.security_score === null || report?.security_score === undefined
-      ? ""
-      : report.security_score >= 80
-        ? "score-good"
-        : report.security_score >= 50
-          ? "score-mid"
-          : "score-bad";
+  const distribution = report ? getSeverityDistribution(report) : null;
+  const filteredFindings = report
+    ? severityFilter === "all"
+      ? report.findings
+      : report.findings.filter((f) => f.severity === severityFilter)
+    : [];
 
   return (
     <main className="page">
-      <div className="glow glow-left" aria-hidden="true" />
-      <div className="glow glow-right" aria-hidden="true" />
+      <div className="cyber-grid" aria-hidden="true" />
+      <div className="orb orb-1" aria-hidden="true" />
+      <div className="orb orb-2" aria-hidden="true" />
 
-      <div className="shell">
-        <div className="top-bar">
-          <div className="brand-pill">
-            <span className="brand-icon">
+      <nav className="navbar">
+        <div className="navbar-inner">
+          <div className="nav-brand" onClick={resetAll} role="button" tabIndex={0}>
+            <span className="nav-logo">
               <ShieldIcon />
             </span>
-            <span>ScannerV3 · AI Security Audit</span>
+            <div className="nav-brand-text">
+              <strong>ScannerV3</strong>
+              <span>AI Security Command</span>
+            </div>
           </div>
-          <button className="ghost-button lock-out-btn" onClick={handleLogout} type="button">
-            Kilitle / Çıkış
-          </button>
-        </div>
 
+          <div className="nav-right">
+            <div className="live-pill">
+              <span className="live-dot" />
+              <span>10 Motor Çevrimiçi</span>
+            </div>
+            <button className="cyber-btn cyber-btn-ghost nav-logout" onClick={handleLogout} type="button">
+              Kilitle / Çıkış
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      <div className="shell">
         <header className="hero">
+          <div className="hero-badge">
+            <SparkIcon />
+            <span>Yapay Zekâ Destekli Otomatik Sızma &amp; Risk Denetimi</span>
+          </div>
           <h1 className="hero-title">
-            Web Uygulamanızı <span>10 Güvenlik Motoru</span> ve Yapay Zekâ ile Denetleyin
+            Web Uygulamanızı <span>10 Güvenlik Motoru</span> ile Derinlemesine Analiz Edin
           </h1>
           <p className="hero-subtitle">
-            OWASP Top 10 zafiyet tespiti, ISO/IEC 27001–27005 risk analizi ve mimarinize
-            özel kopyalanabilir çözüm kodları tek raporda.
+            Nmap, OWASP ZAP, Nuclei, Wapiti ve 6 uzman motorun bulgularını tek merkezde
+            birleştirin; Gemini AI ile ISO/IEC 27005 risk skoru ve kopyalanabilir çözüm
+            kodları üretin.
           </p>
         </header>
 
-        <section className="search-card" aria-label="Hedef web sitesi girişi">
-          <form className="search-form" onSubmit={handlePrepareTarget}>
+        <section className="command-deck" aria-label="Hedef web sitesi girişi">
+          <form className="command-form" onSubmit={handlePrepareTarget}>
             <label className="visually-hidden" htmlFor="site-address">
               Web sitesi adresi
             </label>
-            <div className="search-box">
-              <span className="search-icon">
+            <div className="command-input-wrap">
+              <span className="command-icon">
                 <GlobeIcon />
               </span>
               <input
@@ -663,153 +769,208 @@ export default function App() {
                   setAddress(e.target.value);
                   if (error) setError("");
                 }}
-                placeholder="testphp.vulnweb.com veya izinli hedef adresi"
+                placeholder="Hedef alan adını girin (ör. testphp.vulnweb.com)"
                 type="text"
                 value={address}
               />
               <button
-                className="scan-button"
+                className="cyber-btn cyber-btn-primary command-submit"
                 disabled={busy || !address.trim()}
                 type="submit"
               >
-                <span>{busy ? "Kontrol ediliyor" : "Hedefi Hazırla"}</span>
-                <span className="scan-arrow">
+                <span>{busy ? "Kontrol Ediliyor…" : "Hedefi Hazırla"}</span>
+                <span className="btn-icon">
                   <ArrowIcon />
                 </span>
               </button>
             </div>
           </form>
 
-          <div className="feature-strip">
-            <span>Nmap (-p- -A -T2)</span>
-            <span>OWASP ZAP</span>
-            <span>Wapiti</span>
-            <span>Nuclei</span>
-            <span>Nikto</span>
-            <span>ffuf</span>
-            <span>CMSeeK</span>
-            <span>Shodan</span>
-            <span>Observatory</span>
-            <span>SSLyze</span>
+          <div className="command-bar-footer">
+            <div className="quick-presets">
+              <span className="preset-label">Hızlı Test Hedefi:</span>
+              <button
+                className="preset-chip"
+                disabled={busy || Boolean(scan && ["queued", "running"].includes(scan.status))}
+                onClick={() => {
+                  setAddress("testphp.vulnweb.com");
+                  if (error) setError("");
+                }}
+                type="button"
+              >
+                testphp.vulnweb.com
+              </button>
+            </div>
+            <span className="deck-hint">SSRF korumalı · Yalnızca yetkili hedefler</span>
           </div>
 
           {error && (
-            <p className="feedback feedback-error" role="alert">
+            <p className="feedback-error" role="alert">
               {error}
             </p>
           )}
         </section>
 
+        {!domain && !scan && !report && (
+          <section className="bento-grid" aria-label="Platform yetenekleri">
+            <article className="bento-card">
+              <div className="bento-icon icon-cyan">
+                <RadarIcon />
+              </div>
+              <h3>10 Paralel Güvenlik Motoru</h3>
+              <p>
+                Nmap, OWASP ZAP, Wapiti, Nuclei, Nikto, ffuf, CMSeeK, Shodan, Observatory ve
+                SSLyze ile tam spektrum tarama.
+              </p>
+            </article>
+            <article className="bento-card">
+              <div className="bento-icon icon-indigo">
+                <LayersIcon />
+              </div>
+              <h3>OWASP Top 10 &amp; ISO 27005</h3>
+              <p>
+                Ham tarama çıktıları korele edilir; CIA etki matrisi, risk olasılığı ve
+                standartlara uygun puanlama çıkarılır.
+              </p>
+            </article>
+            <article className="bento-card">
+              <div className="bento-icon icon-emerald">
+                <SparkIcon />
+              </div>
+              <h3>Gemini AI Çözüm Kodları</h3>
+              <p>
+                Her bulgu için yönetici özeti, kısa/uzun vadeli aksiyonlar ve doğrudan
+                kopyalanabilir düzeltme kodları + PDF raporu.
+              </p>
+            </article>
+          </section>
+        )}
+
         {domain && !scan && (
-          <section className="flow-card verified-card" aria-live="polite">
-            <div className="card-header-row">
+          <section className="panel verify-panel" aria-live="polite">
+            <div className="panel-head">
               <div>
-                <span className="step-badge">Adım 2 · Yetki Onayı</span>
+                <span className="eyebrow">Adım 02 · Yetki &amp; Kapsam Onayı</span>
                 <h2>{domain.hostname}</h2>
               </div>
-              <span className="status-pill status-pill-ok">Hedef Hazır</span>
+              <span className="pill pill-emerald">Güvenlik Kontrolünden Geçti</span>
             </div>
-            <p>
-              Hedef kara liste ve SSRF güvenlik kontrollerinden geçti. Tarama başlatıldığında
-              Nmap tüm 65.535 portu tarayacak ve diğer 9 motor + Gemini AI sırayla çalışacaktır.
+
+            <p className="panel-desc">
+              Hedef SSRF ve kara liste kontrollerinden başarıyla geçti. Onay verdiğinizde
+              Nmap tüm portları tarayacak, ardından 9 güvenlik motoru ve Gemini AI analiz
+              hattı sırayla devreye girecektir.
             </p>
 
-            <label className="authorization">
+            <label className="auth-box">
               <input
                 checked={authorizationConfirmed}
                 onChange={(e) => setAuthorizationConfirmed(e.target.checked)}
                 type="checkbox"
               />
               <span>
-                <strong>{domain.hostname}</strong> üzerinde güvenlik testi yapmaya yasal
-                yetkim olduğunu ve etik kurallara uyacağımı onaylıyorum.
+                <strong>{domain.hostname}</strong> üzerinde aktif güvenlik denetimi yapmaya
+                yasal yetkim olduğunu ve etik kurallara uyacağımı onaylıyorum.
               </span>
             </label>
 
             <div className="action-row">
               <button
-                className="primary-cta"
+                className="cyber-btn cyber-btn-primary"
                 disabled={busy || !authorizationConfirmed}
                 onClick={startScan}
                 type="button"
               >
-                {busy ? "Tarama Başlatılıyor…" : "Tam Güvenlik Taramasını Başlat"}
+                <span>{busy ? "Tarama Başlatılıyor…" : "Tam Güvenlik Taramasını Başlat"}</span>
+                <span className="btn-icon">
+                  <ArrowIcon />
+                </span>
               </button>
-              <button className="ghost-button" onClick={resetAll} type="button">
-                Farklı Site Gir
+              <button className="cyber-btn cyber-btn-ghost" onClick={resetAll} type="button">
+                Farklı Hedef Gir
               </button>
             </div>
           </section>
         )}
 
         {scan && (
-          <section className="flow-card scan-status" aria-live="polite">
-            <div className="card-header-row">
-              <div className="status-heading">
-                <span className={`status-dot status-${scan.status}`} />
-                <h2>{SCAN_STATUS_LABELS[scan.status]}</h2>
+          <section className="panel mission-panel" aria-live="polite">
+            <div className="panel-head">
+              <div className="mission-title-row">
+                <span className={`pulse-dot status-${scan.status}`} />
+                <div>
+                  <span className="eyebrow">Canlı Denetim Hattı</span>
+                  <h2>{SCAN_STATUS_LABELS[scan.status]}</h2>
+                </div>
               </div>
-              <span className="progress-percent">%{scan.progress}</span>
+              <div className="mission-percent">%{scan.progress}</div>
             </div>
 
-            <p className={scan.status === "failed" ? "scan-failure" : "status-message"}>
-              {scan.message}
-            </p>
+            <div className="terminal-line">
+              <span className="terminal-prompt">SCANNER &gt;</span>
+              <span className={scan.status === "failed" ? "text-danger" : ""}>
+                {scan.message}
+              </span>
+            </div>
 
             <div
               aria-label={`İş ilerlemesi yüzde ${scan.progress}`}
               aria-valuemax={100}
               aria-valuemin={0}
               aria-valuenow={scan.progress}
-              className="progress-track"
+              className="cyber-progress"
               role="progressbar"
             >
-              <span style={{ width: `${scan.progress}%` }} />
+              <div className="cyber-progress-fill" style={{ width: `${scan.progress}%` }} />
             </div>
 
-            <div className="engine-chips">
+            <div className="pipeline-grid">
               {ENGINE_PIPELINE.map((item) => {
                 const done = scan.progress > item.threshold || scan.status === "completed";
                 const active =
                   scan.status === "running" &&
                   scan.progress >= item.threshold - 9 &&
                   scan.progress <= item.threshold;
+                const stateClass = done ? "pipe-done" : active ? "pipe-active" : "pipe-wait";
                 return (
-                  <span
-                    className={`engine-chip ${done ? "chip-done" : active ? "chip-active" : ""}`}
-                    key={item.key}
-                  >
-                    {item.label}
-                  </span>
+                  <div className={`pipeline-node ${stateClass}`} key={item.key}>
+                    <div className="pipe-top">
+                      <strong>{item.label}</strong>
+                      <span className="pipe-indicator" />
+                    </div>
+                    <small>{item.desc}</small>
+                  </div>
                 );
               })}
             </div>
 
-            <div className="scan-meta-row">
-              <code className="job-id">Hedef: {scan.target_url} · İş No: {scan.id}</code>
+            <div className="mission-footer">
+              <code className="job-id">
+                Hedef: {scan.target_url} · İş No: {scan.id}
+              </code>
               {["completed", "failed", "blocked"].includes(scan.status) && (
-                <button className="ghost-button" onClick={resetAll} type="button">
-                  Yeni Tarama
+                <button className="cyber-btn cyber-btn-ghost" onClick={resetAll} type="button">
+                  Yeni Tarama Başlat
                 </button>
               )}
             </div>
           </section>
         )}
 
-        {report && (
+        {report && distribution && (
           <section
             aria-live="polite"
-            className="flow-card report-card"
+            className="panel report-panel"
             id="scan-report-content"
           >
-            <div className="report-toolbar" data-html2canvas-ignore="true">
+            <div className="report-top-bar" data-html2canvas-ignore="true">
               <div>
-                <span className="step-badge">Akıllı Güvenlik Raporu</span>
+                <span className="eyebrow">Akıllı Güvenlik Değerlendirme Raporu</span>
                 <h2>{report.target_url}</h2>
               </div>
               <div className="report-actions">
                 <button
-                  className="secondary-button"
+                  className="cyber-btn cyber-btn-secondary"
                   disabled={pdfBusy}
                   onClick={downloadReportPdf}
                   type="button"
@@ -817,7 +978,7 @@ export default function App() {
                   {pdfBusy ? "PDF Hazırlanıyor…" : "PDF İndir"}
                 </button>
                 <button
-                  className="ghost-button"
+                  className="cyber-btn cyber-btn-ghost"
                   onClick={downloadReportText}
                   type="button"
                 >
@@ -826,37 +987,51 @@ export default function App() {
               </div>
             </div>
 
-            <section className="report-cover report-section">
-              <div className="kpi-grid">
-                <div className={`kpi-card ${scoreTone}`}>
-                  <span>Güvenlik Puanı</span>
-                  <strong>{report.security_score ?? "-"}/100</strong>
+            <section className="report-section report-cover">
+              <div className="executive-hero">
+                <div className="score-card">
+                  <ScoreGauge score={report.security_score} />
+                  <div className="score-meta">
+                    <span className="eyebrow">Güvenlik Skoru</span>
+                    <strong>
+                      {report.iso_27005_risk_level
+                        ? `Risk: ${report.iso_27005_risk_level}`
+                        : "Genel Değerlendirme"}
+                    </strong>
+                    <small>{new Date(report.checked_at).toLocaleString("tr-TR")}</small>
+                  </div>
                 </div>
-                <div className="kpi-card">
-                  <span>Tespit Edilen Bulgu</span>
-                  <strong>{report.findings.length}</strong>
-                </div>
-                <div className="kpi-card">
-                  <span>HTTP / TLS Durumu</span>
-                  <strong>
-                    {report.http_status ? `HTTP ${report.http_status}` : "—"} ·{" "}
-                    {report.tls.valid ? "TLS Geçerli" : "TLS Yok/Hatalı"}
-                  </strong>
-                </div>
-                <div className="kpi-card">
-                  <span>Rapor Tarihi</span>
-                  <strong>{new Date(report.checked_at).toLocaleString("tr-TR")}</strong>
+
+                <div className="kpi-bento">
+                  <div className="kpi-tile">
+                    <span>Toplam Bulgu</span>
+                    <strong>{report.findings.length}</strong>
+                  </div>
+                  <div className="kpi-tile kpi-critical">
+                    <span>Kritik &amp; Yüksek</span>
+                    <strong>{distribution.critical + distribution.high}</strong>
+                  </div>
+                  <div className="kpi-tile">
+                    <span>HTTP Durumu</span>
+                    <strong>{report.http_status ? `HTTP ${report.http_status}` : "—"}</strong>
+                  </div>
+                  <div className="kpi-tile">
+                    <span>TLS / SSL</span>
+                    <strong className={report.tls.valid ? "text-ok" : "text-danger"}>
+                      {report.tls.valid ? "Geçerli" : "Yok / Hatalı"}
+                    </strong>
+                  </div>
                 </div>
               </div>
 
               {report.executive_summary && (
-                <div className="executive-summary">
+                <div className="exec-summary-box">
                   <h3>Yönetici Özeti</h3>
                   <p>{report.executive_summary}</p>
                 </div>
               )}
 
-              <p className="legal-notice">
+              <p className="legal-banner">
                 Bu rapor yalnızca yetki sahibi olunan hedefler için karar destek amaçlı
                 üretilmiştir. Önerilen kod değişiklikleri canlı ortama alınmadan önce test
                 edilmelidir.
@@ -864,47 +1039,77 @@ export default function App() {
             </section>
 
             <section className="report-section">
-              <h3>Risk Dağılımı &amp; OWASP Top 10 Analizi</h3>
-              <div className="severity-distribution">
+              <div className="section-title-row">
+                <h3>Risk Dağılımı &amp; OWASP Top 10 Analizi</h3>
+              </div>
+
+              <div className="sev-strip">
                 {SEVERITY_LABELS.map((sev) => (
-                  <div className={`severity-count severity-${sev}`} key={sev}>
+                  <div className={`sev-tile sev-${sev}`} key={sev}>
                     <span>{SEVERITY_TR[sev]}</span>
-                    <strong>{getSeverityDistribution(report)[sev]}</strong>
+                    <strong>{distribution[sev]}</strong>
                   </div>
                 ))}
               </div>
+
               <Suspense fallback={<p className="muted-text">Grafikler yükleniyor…</p>}>
                 <ReportCharts
                   history={scanHistory}
                   owasp={getOwaspDistribution(report)}
-                  severity={getSeverityDistribution(report)}
+                  severity={distribution}
                 />
               </Suspense>
             </section>
 
             <section className="report-section">
-              <h3>Ayrıntılı Zafiyet Kartları ve Çözüm Kodları</h3>
-              {report.finding_locations_summary && (
-                <p className="muted-text">{report.finding_locations_summary}</p>
-              )}
+              <div className="section-title-row">
+                <div>
+                  <h3>Ayrıntılı Zafiyet Kartları &amp; Çözüm Kodları</h3>
+                  {report.finding_locations_summary && (
+                    <p className="muted-text">{report.finding_locations_summary}</p>
+                  )}
+                </div>
+
+                <div className="filter-tabs" data-html2canvas-ignore="true">
+                  <button
+                    className={`filter-tab ${severityFilter === "all" ? "is-active" : ""}`}
+                    onClick={() => setSeverityFilter("all")}
+                    type="button"
+                  >
+                    Tümü ({report.findings.length})
+                  </button>
+                  {(["critical", "high", "medium", "low", "info"] as Severity[]).map((sev) =>
+                    distribution[sev] > 0 ? (
+                      <button
+                        className={`filter-tab ${severityFilter === sev ? "is-active" : ""}`}
+                        key={sev}
+                        onClick={() => setSeverityFilter(sev)}
+                        type="button"
+                      >
+                        {SEVERITY_TR[sev]} ({distribution[sev]})
+                      </button>
+                    ) : null,
+                  )}
+                </div>
+              </div>
 
               <ul className="findings-list">
-                {report.findings.length > 0 ? (
-                  report.findings.map((finding, index) => {
+                {filteredFindings.length > 0 ? (
+                  filteredFindings.map((finding, index) => {
                     const key = `${report.scan_id}-${finding.source_tool}-${index}`;
                     return (
-                      <li className="finding-card" key={key}>
+                      <li
+                        className={`finding-card border-sev-${finding.severity}`}
+                        key={key}
+                      >
                         <div className="finding-top pdf-keep-together">
                           <div>
                             <h4>{finding.title}</h4>
                             <p className="finding-meta">
-                              <span>{finding.owasp_category}</span>
-                              <span>·</span>
-                              <span>Motor: {finding.source_tool}</span>
-                              <span>·</span>
-                              <span>Olasılık: {finding.risk_likelihood}</span>
-                              <span>·</span>
-                              <span>İşleme: {finding.risk_treatment}</span>
+                              <span className="meta-chip">{finding.owasp_category}</span>
+                              <span className="meta-chip">Motor: {finding.source_tool}</span>
+                              <span className="meta-chip">Olasılık: {finding.risk_likelihood}</span>
+                              <span className="meta-chip">İşleme: {finding.risk_treatment}</span>
                             </p>
                           </div>
                           <span className={`severity-badge severity-${finding.severity}`}>
@@ -918,10 +1123,11 @@ export default function App() {
                             <p>{finding.location}</p>
                           </div>
                           <div>
-                            <strong>CIA Etkisi</strong>
+                            <strong>CIA Etki Matrisi</strong>
                             <p>
-                              G: {finding.confidentiality_impact} · B:{" "}
-                              {finding.integrity_impact} · E: {finding.availability_impact}
+                              Gizlilik: {finding.confidentiality_impact} · Bütünlük:{" "}
+                              {finding.integrity_impact} · Erişilebilirlik:{" "}
+                              {finding.availability_impact}
                             </p>
                           </div>
                         </div>
@@ -953,27 +1159,34 @@ export default function App() {
                             </div>
                           </div>
 
-                          <div className="remediation-heading">
-                            <strong>Önerilen Düzeltme Kodu</strong>
-                            <button
-                              className="copy-button"
-                              data-html2canvas-ignore="true"
-                              onClick={() => void copyRemediation(finding.remediation_code, key)}
-                              type="button"
-                            >
-                              {copiedFinding === key ? "Kopyalandı ✓" : "Kodu Kopyala"}
-                            </button>
+                          <div className="code-window">
+                            <div className="code-window-bar">
+                              <div className="code-dots" aria-hidden="true">
+                                <span />
+                                <span />
+                                <span />
+                              </div>
+                              <span className="code-label">Önerilen Düzeltme Kodu</span>
+                              <button
+                                className="copy-button"
+                                data-html2canvas-ignore="true"
+                                onClick={() => void copyRemediation(finding.remediation_code, key)}
+                                type="button"
+                              >
+                                {copiedFinding === key ? "Kopyalandı ✓" : "Kodu Kopyala"}
+                              </button>
+                            </div>
+                            <pre className="remediation-code">
+                              <code>{finding.remediation_code}</code>
+                            </pre>
                           </div>
-                          <pre className="remediation-code">
-                            <code>{finding.remediation_code}</code>
-                          </pre>
                         </div>
                       </li>
                     );
                   })
                 ) : (
-                  <li className="muted-text">
-                    Yapay zekâ analizinde raporlanacak kritik zafiyet bulunmadı.
+                  <li className="empty-state">
+                    Seçili filtre için raporlanan zafiyet bulgusu bulunamadı.
                   </li>
                 )}
               </ul>
