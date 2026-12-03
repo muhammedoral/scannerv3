@@ -1,8 +1,16 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useState,
+  type FormEvent,
+  type MouseEvent,
+} from "react";
 
 const ReportCharts = lazy(() => import("./ReportCharts"));
 
 type Severity = "critical" | "high" | "medium" | "low" | "info" | "unknown";
+type ReportTab = "overview" | "findings" | "infra";
 
 type DomainChallenge = {
   id: string;
@@ -117,24 +125,24 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
 const ADMIN_STORAGE_KEY = "scannerv3-admin-key";
 
 const SCAN_STATUS_LABELS: Record<ScanJob["status"], string> = {
-  queued: "Kuyruğa Alındı",
-  running: "Aktif Tarama Sürüyor",
-  blocked: "Politika Nedeniyle Durduruldu",
-  failed: "Tarama Başarısız",
+  queued: "Sıraya Alındı",
+  running: "Derin Tarama Sürüyor",
+  blocked: "Politika Engeli",
+  failed: "Tarama Hatası",
   completed: "Denetim Tamamlandı",
 };
 
-const ENGINE_PIPELINE: { key: string; label: string; desc: string; threshold: number }[] = [
-  { key: "nmap", label: "Nmap", desc: "Port & Servis", threshold: 45 },
-  { key: "zap", label: "OWASP ZAP", desc: "Web & Spider", threshold: 55 },
-  { key: "wapiti", label: "Wapiti", desc: "Form & Param", threshold: 65 },
-  { key: "nuclei", label: "Nuclei", desc: "CVE Şablon", threshold: 75 },
-  { key: "nikto", label: "Nikto", desc: "Sunucu & Dizin", threshold: 82 },
-  { key: "fuzz", label: "ffuf", desc: "Gizli Yol", threshold: 88 },
-  { key: "cmseek", label: "CMSeeK", desc: "CMS Tespiti", threshold: 94 },
-  { key: "shodan", label: "Shodan", desc: "IP İstihbarat", threshold: 95 },
-  { key: "observatory", label: "Observatory", desc: "HTTP Başlık", threshold: 96 },
-  { key: "sslyze", label: "SSLyze", desc: "TLS / SSL", threshold: 97 },
+const ENGINE_PIPELINE: { key: string; label: string; tag: string; threshold: number }[] = [
+  { key: "nmap", label: "Nmap", tag: "PORTS", threshold: 45 },
+  { key: "zap", label: "OWASP ZAP", tag: "DAST", threshold: 55 },
+  { key: "wapiti", label: "Wapiti", tag: "INJECT", threshold: 65 },
+  { key: "nuclei", label: "Nuclei", tag: "CVE", threshold: 75 },
+  { key: "nikto", label: "Nikto", tag: "SERVER", threshold: 82 },
+  { key: "fuzz", label: "ffuf", tag: "FUZZ", threshold: 88 },
+  { key: "cmseek", label: "CMSeeK", tag: "CMS", threshold: 94 },
+  { key: "shodan", label: "Shodan", tag: "INTEL", threshold: 95 },
+  { key: "observatory", label: "Observatory", tag: "HTTP", threshold: 96 },
+  { key: "sslyze", label: "SSLyze", tag: "TLS", threshold: 97 },
 ];
 
 const ENGINE_TITLES: Record<string, string> = {
@@ -167,6 +175,12 @@ const SEVERITY_TR: Record<Severity, string> = {
   info: "Bilgi",
   unknown: "Belirsiz",
 };
+
+function handleSpotlightMove(e: MouseEvent<HTMLElement>) {
+  const rect = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty("--x", `${e.clientX - rect.left}px`);
+  e.currentTarget.style.setProperty("--y", `${e.clientY - rect.top}px`);
+}
 
 function getSeverityDistribution(report: ScanReport): SeverityDistribution {
   if (report.severity_distribution) return report.severity_distribution;
@@ -276,101 +290,78 @@ function formatReportText(report: ScanReport): string {
   ].join("\n");
 }
 
-function GlobeIcon() {
+function ShieldMark() {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" />
+      <path d="M12 2.8 4.5 6v5.8c0 4.9 3.2 8.7 7.5 10.2 4.3-1.5 7.5-5.3 7.5-10.2V6L12 2.8Z" />
+      <path d="m9 12 2.1 2.1 4.1-4.4" />
     </svg>
   );
 }
 
-function ShieldIcon() {
+function KeyMark() {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-      <path d="M12 3 5 6v6c0 4.6 3 8.1 7 9.5 4-1.4 7-4.9 7-9.5V6l-7-3Z" />
-      <path d="m9.2 12.2 1.9 1.9 3.8-4.2" />
+      <circle cx="8.5" cy="12" r="4" />
+      <path d="M12.5 12H21M18 12v3M21 12v2.2" />
     </svg>
   );
 }
 
-function LockIcon() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-      <rect x="5" y="11" width="14" height="10" rx="2" />
-      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-    </svg>
-  );
-}
-
-function ArrowIcon() {
+function ArrowMark() {
   return (
     <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
-      <path d="M4.5 10h11M10.5 4.5 16 10l-5.5 5.5" />
+      <path d="M4 10h12M11 5l5 5-5 5" />
     </svg>
   );
 }
 
-function SparkIcon() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-      <path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3Z" />
-      <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" />
-    </svg>
-  );
-}
-
-function RadarIcon() {
+function GlobeMark() {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
       <circle cx="12" cy="12" r="9" />
-      <circle cx="12" cy="12" r="5" />
-      <path d="M12 12 18.5 5.5" />
-      <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+      <path d="M3.5 9.2h17M3.5 14.8h17M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18" />
     </svg>
   );
 }
 
-function LayersIcon() {
+function ChevronMark({ open }: { open: boolean }) {
   return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-      <path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z" />
-      <path d="m3 12 9 4.5 9-4.5" />
-      <path d="m3 16.5 9 4.5 9-4.5" />
+    <svg
+      aria-hidden="true"
+      className={open ? "chev chev-open" : "chev"}
+      viewBox="0 0 20 20"
+      fill="none"
+    >
+      <path d="m6 8 4 4 4-4" />
     </svg>
   );
 }
 
-function ScoreGauge({ score }: { score: number | null }) {
-  const safeScore = score === null ? 0 : Math.max(0, Math.min(100, score));
-  const radius = 38;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (safeScore / 100) * circumference;
+function RadialScore({ score }: { score: number | null }) {
+  const val = score === null ? 0 : Math.max(0, Math.min(100, score));
+  const r = 46;
+  const c = 2 * Math.PI * r;
+  const offset = c - (val / 100) * c;
   const tone =
-    score === null
-      ? "neutral"
-      : score >= 80
-        ? "good"
-        : score >= 50
-          ? "mid"
-          : "bad";
+    score === null ? "neutral" : score >= 80 ? "good" : score >= 50 ? "mid" : "bad";
 
   return (
-    <div className={`score-gauge gauge-${tone}`}>
-      <svg viewBox="0 0 96 96" aria-hidden="true">
-        <circle className="gauge-track" cx="48" cy="48" r={radius} />
+    <div className={`radial-score tone-${tone}`}>
+      <svg viewBox="0 0 112 112" aria-hidden="true">
+        <circle className="radial-bg" cx="56" cy="56" r={r} />
         <circle
-          className="gauge-fill"
-          cx="48"
-          cy="48"
-          r={radius}
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
+          className="radial-arc"
+          cx="56"
+          cy="56"
+          r={r}
+          strokeDasharray={c}
+          strokeDashoffset={offset}
         />
       </svg>
-      <div className="gauge-value">
+      <div className="radial-center">
         <strong>{score ?? "—"}</strong>
-        <span>/100</span>
+        <span>SKOR</span>
       </div>
     </div>
   );
@@ -392,8 +383,11 @@ export default function App() {
   const [authorizationConfirmed, setAuthorizationConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
-  const [copiedFinding, setCopiedFinding] = useState<string | null>(null);
+  const [pdfMode, setPdfMode] = useState(false);
+  const [activeTab, setActiveTab] = useState<ReportTab>("overview");
   const [severityFilter, setSeverityFilter] = useState<Severity | "all">("all");
+  const [openFindings, setOpenFindings] = useState<Record<string, boolean>>({});
+  const [copiedFinding, setCopiedFinding] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   async function handleAdminLogin(event: FormEvent<HTMLFormElement>) {
@@ -423,7 +417,6 @@ export default function App() {
     setDomain(null);
     setScan(null);
     setReport(null);
-    setSeverityFilter("all");
     setError("");
   }
 
@@ -477,7 +470,14 @@ export default function App() {
     })
       .then((loaded) => {
         setReport(loaded);
+        setActiveTab("overview");
         setSeverityFilter("all");
+        const initialOpen: Record<string, boolean> = {};
+        if (loaded.findings[0]) {
+          initialOpen[`${loaded.scan_id}-${loaded.findings[0].source_tool}-0`] = true;
+        }
+        setOpenFindings(initialOpen);
+
         request<ScanHistoryEntry[]>(`/api/v1/domains/${domain.id}/scans/history`, {
           headers: { "X-Domain-Key": ownerKey },
         })
@@ -496,7 +496,6 @@ export default function App() {
     setDomain(null);
     setScan(null);
     setReport(null);
-    setSeverityFilter("all");
     setAuthorizationConfirmed(false);
 
     try {
@@ -571,12 +570,11 @@ export default function App() {
     const reportElement = document.getElementById("scan-report-content");
     if (!report || !reportElement) return;
 
-    const previousFilter = severityFilter;
-    setSeverityFilter("all");
     setPdfBusy(true);
+    setPdfMode(true);
     setError("");
 
-    await new Promise((resolve) => window.setTimeout(resolve, 60));
+    await new Promise((resolve) => window.setTimeout(resolve, 120));
     reportElement.classList.add("pdf-export");
     try {
       const { default: html2pdf } = await import("html2pdf.js");
@@ -589,8 +587,8 @@ export default function App() {
           jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
           pagebreak: {
             mode: ["css", "legacy"],
-            before: [".report-section"],
-            avoid: [".pdf-keep-together", ".finding-card", ".finding-section"],
+            before: [".pdf-break"],
+            avoid: [".pdf-keep-together", ".finding-row"],
           },
         })
         .from(reportElement)
@@ -599,7 +597,7 @@ export default function App() {
       setError(reason instanceof Error ? reason.message : "PDF oluşturulamadı.");
     } finally {
       reportElement.classList.remove("pdf-export");
-      setSeverityFilter(previousFilter);
+      setPdfMode(false);
       setPdfBusy(false);
     }
   }
@@ -631,608 +629,733 @@ export default function App() {
     }
   }
 
+  function toggleFinding(key: string) {
+    setOpenFindings((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
   function resetAll() {
     setAddress("");
     setDomain(null);
     setScan(null);
     setReport(null);
-    setSeverityFilter("all");
     setAuthorizationConfirmed(false);
     setError("");
   }
 
+  /* ================== GİRİŞ PORTALI ================== */
   if (!authenticated) {
     return (
-      <main className="page page-lock">
-        <div className="cyber-grid" aria-hidden="true" />
-        <div className="orb orb-1" aria-hidden="true" />
-        <div className="orb orb-2" aria-hidden="true" />
+      <main className="canvas canvas-center" onMouseMove={handleSpotlightMove}>
+        <div className="dot-matrix" aria-hidden="true" />
+        <div className="aurora-horizon" aria-hidden="true" />
+        <div className="cursor-aura" aria-hidden="true" />
 
-        <section className="lock-shell" aria-label="Yönetici erişim kilidi">
-          <div className="vault-card">
-            <div className="vault-ring">
-              <div className="vault-badge">
-                <LockIcon />
-              </div>
-            </div>
-            <span className="eyebrow">ScannerV3 · Güvenlik Komuta Merkezi</span>
-            <h1>Yetkili Erişim Doğrulaması</h1>
-            <p className="vault-desc">
-              Yapay zekâ destekli çoklu güvenlik tarama platformu yalnızca yetkili proje
-              sahibinin kullanımına açıktır.
+        <section className="portal" aria-label="Yönetici erişimi">
+          <div className="orbital-emblem" aria-hidden="true">
+            <span className="orbit orbit-a" />
+            <span className="orbit orbit-b" />
+            <span className="orbit-core">
+              <ShieldMark />
+            </span>
+          </div>
+
+          <span className="kicker">SCANNERV3 · AUTONOMOUS SECURITY ENGINE</span>
+          <h1 className="portal-title">Erişim Doğrulaması</h1>
+          <p className="portal-sub">
+            Çoklu güvenlik tarama motoruna ve yapay zekâ raporlama hattına erişmek için
+            yönetici anahtarını girin.
+          </p>
+
+          <form className="portal-bar" onSubmit={handleAdminLogin}>
+            <span className="portal-bar-icon">
+              <KeyMark />
+            </span>
+            <input
+              autoComplete="current-password"
+              disabled={authBusy}
+              onChange={(e) => setAdminInput(e.target.value)}
+              placeholder="Yönetici erişim anahtarı"
+              type="password"
+              value={adminInput}
+            />
+            <button
+              className="beam-btn"
+              disabled={authBusy || !adminInput.trim()}
+              type="submit"
+            >
+              <span className="beam-btn-inner">
+                <span>{authBusy ? "Doğrulanıyor" : "Giriş"}</span>
+                <ArrowMark />
+              </span>
+            </button>
+          </form>
+
+          {authError && (
+            <p className="alert-line" role="alert">
+              {authError}
             </p>
-            <form className="lock-form" onSubmit={handleAdminLogin}>
-              <input
-                autoComplete="current-password"
-                disabled={authBusy}
-                onChange={(e) => setAdminInput(e.target.value)}
-                placeholder="Yönetici erişim anahtarını girin..."
-                type="password"
-                value={adminInput}
-              />
-              <button
-                className="cyber-btn cyber-btn-primary"
-                disabled={authBusy || !adminInput.trim()}
-                type="submit"
-              >
-                <span>{authBusy ? "Doğrulanıyor…" : "Komuta Merkezini Aç"}</span>
-                <span className="btn-icon">
-                  <ArrowIcon />
-                </span>
-              </button>
-            </form>
-            {authError && (
-              <p className="feedback-error" role="alert">
-                {authError}
-              </p>
-            )}
-            <div className="vault-footer">
-              <span>10 Motor</span>
-              <span>·</span>
-              <span>OWASP Top 10</span>
-              <span>·</span>
-              <span>ISO 27005</span>
-            </div>
+          )}
+
+          <div className="portal-telemetry">
+            <span>NMAP · ZAP · NUCLEI · WAPITI · SSLYZE</span>
+            <span className="sep">/</span>
+            <span>GEMINI AI ANALYTICS</span>
           </div>
         </section>
       </main>
     );
   }
 
+  /* ================== ANA PLATFORM ================== */
   const distribution = report ? getSeverityDistribution(report) : null;
+  const totalSeverityCount = distribution
+    ? SEVERITY_LABELS.reduce((sum, s) => sum + distribution[s], 0)
+    : 0;
   const filteredFindings = report
-    ? severityFilter === "all"
+    ? pdfMode || severityFilter === "all"
       ? report.findings
       : report.findings.filter((f) => f.severity === severityFilter)
     : [];
 
+  const isScanning = Boolean(scan && ["queued", "running"].includes(scan.status));
+
   return (
-    <main className="page">
-      <div className="cyber-grid" aria-hidden="true" />
-      <div className="orb orb-1" aria-hidden="true" />
-      <div className="orb orb-2" aria-hidden="true" />
+    <main className="canvas" onMouseMove={handleSpotlightMove}>
+      <div className="dot-matrix" aria-hidden="true" />
+      <div className="aurora-horizon" aria-hidden="true" />
+      <div className="cursor-aura" aria-hidden="true" />
 
-      <nav className="navbar">
-        <div className="navbar-inner">
-          <div className="nav-brand" onClick={resetAll} role="button" tabIndex={0}>
-            <span className="nav-logo">
-              <ShieldIcon />
+      {/* Yüzen Üst Şerit */}
+      <header className="floating-nav">
+        <div className="nav-dock">
+          <button className="brand-btn" onClick={resetAll} type="button">
+            <span className="brand-glyph">
+              <ShieldMark />
             </span>
-            <div className="nav-brand-text">
-              <strong>ScannerV3</strong>
-              <span>AI Security Command</span>
-            </div>
-          </div>
+            <span className="brand-name">ScannerV3</span>
+            <span className="brand-ver">v3.0</span>
+          </button>
 
-          <div className="nav-right">
-            <div className="live-pill">
-              <span className="live-dot" />
-              <span>10 Motor Çevrimiçi</span>
-            </div>
-            <button className="cyber-btn cyber-btn-ghost nav-logout" onClick={handleLogout} type="button">
-              Kilitle / Çıkış
+          <div className="nav-meta">
+            <span className="signal-tag">
+              <span className="signal-dot" />
+              <span>10 Motor Hazır</span>
+            </span>
+            <button className="whisper-btn" onClick={handleLogout} type="button">
+              Oturumu Kilitle
             </button>
           </div>
         </div>
-      </nav>
+      </header>
 
-      <div className="shell">
-        <header className="hero">
-          <div className="hero-badge">
-            <SparkIcon />
-            <span>Yapay Zekâ Destekli Otomatik Sızma &amp; Risk Denetimi</span>
-          </div>
-          <h1 className="hero-title">
-            Web Uygulamanızı <span>10 Güvenlik Motoru</span> ile Derinlemesine Analiz Edin
+      <div className="stage">
+        {/* Hero + Raycast Tarzı Tek Parça Komuta Barı */}
+        <section className={report ? "hero hero-compact" : "hero"}>
+          {!report && (
+            <div className="hero-eyebrow">
+              <span className="eyebrow-dot" />
+              <span>OWASP Top 10 · ISO/IEC 27005 · Gemini AI</span>
+            </div>
+          )}
+
+          <h1 className="display-title">
+            Uygulamanızın güvenliğini
+            <br />
+            <span>tek satırda denetleyin.</span>
           </h1>
-          <p className="hero-subtitle">
-            Nmap, OWASP ZAP, Nuclei, Wapiti ve 6 uzman motorun bulgularını tek merkezde
-            birleştirin; Gemini AI ile ISO/IEC 27005 risk skoru ve kopyalanabilir çözüm
-            kodları üretin.
-          </p>
-        </header>
 
-        <section className="command-deck" aria-label="Hedef web sitesi girişi">
-          <form className="command-form" onSubmit={handlePrepareTarget}>
-            <label className="visually-hidden" htmlFor="site-address">
-              Web sitesi adresi
-            </label>
-            <div className="command-input-wrap">
-              <span className="command-icon">
-                <GlobeIcon />
+          {!report && (
+            <p className="display-sub">
+              10 bağımsız güvenlik motorunu tek hat üzerinde çalıştırın; zafiyetleri,
+              risk puanını ve doğrudan uygulanabilir çözüm kodlarını saniyeler içinde alın.
+            </p>
+          )}
+
+          <form className="raycast-bar" onSubmit={handlePrepareTarget}>
+            <div className="raycast-halo" aria-hidden="true" />
+            <div className="raycast-surface">
+              <label className="visually-hidden" htmlFor="site-address">
+                Hedef web sitesi
+              </label>
+              <span className="raycast-icon">
+                <GlobeMark />
               </span>
               <input
                 autoComplete="off"
-                disabled={busy || Boolean(scan && ["queued", "running"].includes(scan.status))}
+                disabled={busy || isScanning}
                 id="site-address"
                 onChange={(e) => {
                   setAddress(e.target.value);
                   if (error) setError("");
                 }}
-                placeholder="Hedef alan adını girin (ör. testphp.vulnweb.com)"
+                placeholder="Hedef alan adını yazın — ör. testphp.vulnweb.com"
                 type="text"
                 value={address}
               />
+              {!address && !isScanning && (
+                <button
+                  className="ghost-hint-chip"
+                  onClick={() => setAddress("testphp.vulnweb.com")}
+                  type="button"
+                >
+                  testphp.vulnweb.com
+                </button>
+              )}
               <button
-                className="cyber-btn cyber-btn-primary command-submit"
-                disabled={busy || !address.trim()}
+                className="beam-btn"
+                disabled={busy || isScanning || !address.trim()}
                 type="submit"
               >
-                <span>{busy ? "Kontrol Ediliyor…" : "Hedefi Hazırla"}</span>
-                <span className="btn-icon">
-                  <ArrowIcon />
+                <span className="beam-btn-inner">
+                  <span>{busy ? "Doğrulanıyor" : "Hedefi Hazırla"}</span>
+                  <ArrowMark />
                 </span>
               </button>
             </div>
           </form>
 
-          <div className="command-bar-footer">
-            <div className="quick-presets">
-              <span className="preset-label">Hızlı Test Hedefi:</span>
-              <button
-                className="preset-chip"
-                disabled={busy || Boolean(scan && ["queued", "running"].includes(scan.status))}
-                onClick={() => {
-                  setAddress("testphp.vulnweb.com");
-                  if (error) setError("");
-                }}
-                type="button"
-              >
-                testphp.vulnweb.com
-              </button>
-            </div>
-            <span className="deck-hint">SSRF korumalı · Yalnızca yetkili hedefler</span>
-          </div>
-
           {error && (
-            <p className="feedback-error" role="alert">
+            <p className="alert-line" role="alert">
               {error}
             </p>
           )}
+
+          {!domain && !scan && !report && (
+            <div className="engine-ticker" aria-label="Aktif güvenlik motorları">
+              {ENGINE_PIPELINE.map((eng) => (
+                <span className="ticker-item" key={eng.key}>
+                  <b>{eng.label}</b>
+                  <i>{eng.tag}</i>
+                </span>
+              ))}
+            </div>
+          )}
         </section>
 
+        {/* Boş Durumda Asimetrik Spotlight Bento Vitrini */}
         {!domain && !scan && !report && (
-          <section className="bento-grid" aria-label="Platform yetenekleri">
-            <article className="bento-card">
-              <div className="bento-icon icon-cyan">
-                <RadarIcon />
+          <section className="showcase-grid" aria-label="Mimari genel bakış">
+            <article className="spot-card spot-wide" onMouseMove={handleSpotlightMove}>
+              <div className="spot-content">
+                <span className="kicker">01 · ORKESTRASYON</span>
+                <h3>10 Motorlu Paralel Denetim Hattı</h3>
+                <p>
+                  Nmap port keşfinden OWASP ZAP aktif taramasına, Nuclei CVE şablonlarından
+                  SSLyze TLS doğrulamasına kadar tüm katmanlar izole konteynerlerde yürütülür.
+                </p>
+                <div className="mini-pipeline" aria-hidden="true">
+                  <span>Nmap</span>
+                  <span>→</span>
+                  <span>ZAP</span>
+                  <span>→</span>
+                  <span>Nuclei</span>
+                  <span>→</span>
+                  <span>Wapiti</span>
+                  <span>→</span>
+                  <span className="accent">Gemini AI</span>
+                </div>
               </div>
-              <h3>10 Paralel Güvenlik Motoru</h3>
-              <p>
-                Nmap, OWASP ZAP, Wapiti, Nuclei, Nikto, ffuf, CMSeeK, Shodan, Observatory ve
-                SSLyze ile tam spektrum tarama.
-              </p>
             </article>
-            <article className="bento-card">
-              <div className="bento-icon icon-indigo">
-                <LayersIcon />
+
+            <article className="spot-card" onMouseMove={handleSpotlightMove}>
+              <div className="spot-content">
+                <span className="kicker">02 · RISK MOTORU</span>
+                <h3>ISO 27005 &amp; CIA Matrisi</h3>
+                <p>
+                  Her bulgu Gizlilik, Bütünlük ve Erişilebilirlik etkisine göre puanlanır;
+                  kritik öncelikler ayrıştırılır.
+                </p>
+                <div className="mini-spectrum" aria-hidden="true">
+                  <i style={{ width: "16%", background: "#f43f5e" }} />
+                  <i style={{ width: "26%", background: "#f97316" }} />
+                  <i style={{ width: "30%", background: "#eab308" }} />
+                  <i style={{ width: "28%", background: "#10b981" }} />
+                </div>
               </div>
-              <h3>OWASP Top 10 &amp; ISO 27005</h3>
-              <p>
-                Ham tarama çıktıları korele edilir; CIA etki matrisi, risk olasılığı ve
-                standartlara uygun puanlama çıkarılır.
-              </p>
             </article>
-            <article className="bento-card">
-              <div className="bento-icon icon-emerald">
-                <SparkIcon />
+
+            <article className="spot-card" onMouseMove={handleSpotlightMove}>
+              <div className="spot-content">
+                <span className="kicker">03 · AKILLI ÇÖZÜM</span>
+                <h3>Kopyalanabilir Yama &amp; PDF</h3>
+                <p>
+                  Mimarinize özel düzeltme kodları, kısa/uzun vadeli aksiyon planı ve tek
+                  tıkla kurumsal PDF çıktısı.
+                </p>
+                <code className="mini-code" aria-hidden="true">
+                  add_header X-Frame-Options "DENY";
+                </code>
               </div>
-              <h3>Gemini AI Çözüm Kodları</h3>
-              <p>
-                Her bulgu için yönetici özeti, kısa/uzun vadeli aksiyonlar ve doğrudan
-                kopyalanabilir düzeltme kodları + PDF raporu.
-              </p>
             </article>
           </section>
         )}
 
+        {/* Adım 2: İnce Onay Şeridi (Özel Switch ile) */}
         {domain && !scan && (
-          <section className="panel verify-panel" aria-live="polite">
-            <div className="panel-head">
+          <section
+            className="glass-sheet verify-sheet"
+            onMouseMove={handleSpotlightMove}
+            aria-live="polite"
+          >
+            <div className="sheet-top">
               <div>
-                <span className="eyebrow">Adım 02 · Yetki &amp; Kapsam Onayı</span>
-                <h2>{domain.hostname}</h2>
+                <span className="kicker">HEDEF DOĞRULANDI · SSRF &amp; KARA LİSTE TEMİZ</span>
+                <h2 className="sheet-domain">{domain.hostname}</h2>
               </div>
-              <span className="pill pill-emerald">Güvenlik Kontrolünden Geçti</span>
+              <span className="status-chip chip-ok">Taramaya Hazır</span>
             </div>
 
-            <p className="panel-desc">
-              Hedef SSRF ve kara liste kontrollerinden başarıyla geçti. Onay verdiğinizde
-              Nmap tüm portları tarayacak, ardından 9 güvenlik motoru ve Gemini AI analiz
-              hattı sırayla devreye girecektir.
-            </p>
-
-            <label className="auth-box">
+            <label className="switch-row">
               <input
                 checked={authorizationConfirmed}
+                className="switch-input"
                 onChange={(e) => setAuthorizationConfirmed(e.target.checked)}
                 type="checkbox"
               />
-              <span>
-                <strong>{domain.hostname}</strong> üzerinde aktif güvenlik denetimi yapmaya
-                yasal yetkim olduğunu ve etik kurallara uyacağımı onaylıyorum.
+              <span className="switch-track" aria-hidden="true">
+                <span className="switch-thumb" />
+              </span>
+              <span className="switch-text">
+                <strong>{domain.hostname}</strong> üzerinde aktif güvenlik testi yapmaya
+                yasal yetkim olduğunu onaylıyorum.
               </span>
             </label>
 
-            <div className="action-row">
+            <div className="sheet-actions">
               <button
-                className="cyber-btn cyber-btn-primary"
+                className="beam-btn"
                 disabled={busy || !authorizationConfirmed}
                 onClick={startScan}
                 type="button"
               >
-                <span>{busy ? "Tarama Başlatılıyor…" : "Tam Güvenlik Taramasını Başlat"}</span>
-                <span className="btn-icon">
-                  <ArrowIcon />
+                <span className="beam-btn-inner">
+                  <span>{busy ? "Başlatılıyor" : "Denetimi Başlat"}</span>
+                  <ArrowMark />
                 </span>
               </button>
-              <button className="cyber-btn cyber-btn-ghost" onClick={resetAll} type="button">
-                Farklı Hedef Gir
+              <button className="whisper-btn" onClick={resetAll} type="button">
+                İptal / Farklı Hedef
               </button>
             </div>
           </section>
         )}
 
+        {/* Canlı Tarama Telemetri Merkezi */}
         {scan && (
-          <section className="panel mission-panel" aria-live="polite">
-            <div className="panel-head">
-              <div className="mission-title-row">
-                <span className={`pulse-dot status-${scan.status}`} />
-                <div>
-                  <span className="eyebrow">Canlı Denetim Hattı</span>
+          <section
+            className="glass-sheet telemetry-sheet"
+            onMouseMove={handleSpotlightMove}
+            aria-live="polite"
+          >
+            <div className="telemetry-grid">
+              <div className="telemetry-left">
+                <span className="kicker">CANLI TELEMETRİ</span>
+                <div className="telemetry-status-row">
+                  <span className={`beacon beacon-${scan.status}`} />
                   <h2>{SCAN_STATUS_LABELS[scan.status]}</h2>
                 </div>
-              </div>
-              <div className="mission-percent">%{scan.progress}</div>
-            </div>
 
-            <div className="terminal-line">
-              <span className="terminal-prompt">SCANNER &gt;</span>
-              <span className={scan.status === "failed" ? "text-danger" : ""}>
-                {scan.message}
-              </span>
-            </div>
+                <div className="telemetry-big-num">
+                  <strong>{scan.progress}</strong>
+                  <span>%</span>
+                </div>
 
-            <div
-              aria-label={`İş ilerlemesi yüzde ${scan.progress}`}
-              aria-valuemax={100}
-              aria-valuemin={0}
-              aria-valuenow={scan.progress}
-              className="cyber-progress"
-              role="progressbar"
-            >
-              <div className="cyber-progress-fill" style={{ width: `${scan.progress}%` }} />
-            </div>
+                <div
+                  aria-valuemax={100}
+                  aria-valuemin={0}
+                  aria-valuenow={scan.progress}
+                  className="laser-track"
+                  role="progressbar"
+                >
+                  <div className="laser-fill" style={{ width: `${scan.progress}%` }} />
+                </div>
 
-            <div className="pipeline-grid">
-              {ENGINE_PIPELINE.map((item) => {
-                const done = scan.progress > item.threshold || scan.status === "completed";
-                const active =
-                  scan.status === "running" &&
-                  scan.progress >= item.threshold - 9 &&
-                  scan.progress <= item.threshold;
-                const stateClass = done ? "pipe-done" : active ? "pipe-active" : "pipe-wait";
-                return (
-                  <div className={`pipeline-node ${stateClass}`} key={item.key}>
-                    <div className="pipe-top">
-                      <strong>{item.label}</strong>
-                      <span className="pipe-indicator" />
-                    </div>
-                    <small>{item.desc}</small>
+                <div className="live-log">
+                  <span className="log-prefix">LOG</span>
+                  <span className={scan.status === "failed" ? "text-err" : ""}>
+                    {scan.message}
+                  </span>
+                </div>
+
+                <div className="telemetry-meta">
+                  <code>{scan.target_url}</code>
+                  <code>ID: {scan.id.slice(0, 12)}</code>
+                </div>
+
+                {["completed", "failed", "blocked"].includes(scan.status) && (
+                  <div className="telemetry-reset">
+                    <button className="whisper-btn" onClick={resetAll} type="button">
+                      Yeni Hedef Tara
+                    </button>
                   </div>
-                );
-              })}
-            </div>
+                )}
+              </div>
 
-            <div className="mission-footer">
-              <code className="job-id">
-                Hedef: {scan.target_url} · İş No: {scan.id}
-              </code>
-              {["completed", "failed", "blocked"].includes(scan.status) && (
-                <button className="cyber-btn cyber-btn-ghost" onClick={resetAll} type="button">
-                  Yeni Tarama Başlat
-                </button>
-              )}
+              <div className="telemetry-right">
+                <span className="kicker">MOTOR YÜRÜTME MATRİSİ (10)</span>
+                <div className="matrix-list">
+                  {ENGINE_PIPELINE.map((item) => {
+                    const done =
+                      scan.progress > item.threshold || scan.status === "completed";
+                    const active =
+                      scan.status === "running" &&
+                      scan.progress >= item.threshold - 9 &&
+                      scan.progress <= item.threshold;
+                    const st = done ? "done" : active ? "active" : "wait";
+                    return (
+                      <div className={`matrix-row state-${st}`} key={item.key}>
+                        <div className="matrix-name">
+                          <span className="matrix-dot" />
+                          <strong>{item.label}</strong>
+                          <small>{item.tag}</small>
+                        </div>
+                        <span className="matrix-state">
+                          {done ? "Tamamlandı" : active ? "Çalışıyor…" : "Bekliyor"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </section>
         )}
 
+        {/* Akıllı Rapor Paneli (Sekmeli + PDF'te Tam Çıktı) */}
         {report && distribution && (
           <section
             aria-live="polite"
-            className="panel report-panel"
+            className="report-shell"
             id="scan-report-content"
           >
-            <div className="report-top-bar" data-html2canvas-ignore="true">
+            {/* Üst Özet Şeridi */}
+            <div className="report-header">
               <div>
-                <span className="eyebrow">Akıllı Güvenlik Değerlendirme Raporu</span>
+                <span className="kicker">GÜVENLİK İSTİHBARAT RAPORU</span>
                 <h2>{report.target_url}</h2>
+                <p className="report-sub-meta">
+                  {new Date(report.checked_at).toLocaleString("tr-TR")}
+                  {report.checked_ip ? ` · IP ${report.checked_ip}` : ""}
+                  {report.http_status ? ` · HTTP ${report.http_status}` : ""}
+                </p>
               </div>
-              <div className="report-actions">
+
+              <div className="report-tools" data-html2canvas-ignore="true">
                 <button
-                  className="cyber-btn cyber-btn-secondary"
+                  className="beam-btn"
                   disabled={pdfBusy}
                   onClick={downloadReportPdf}
                   type="button"
                 >
-                  {pdfBusy ? "PDF Hazırlanıyor…" : "PDF İndir"}
+                  <span className="beam-btn-inner">
+                    <span>{pdfBusy ? "Hazırlanıyor…" : "PDF Raporu"}</span>
+                  </span>
                 </button>
-                <button
-                  className="cyber-btn cyber-btn-ghost"
-                  onClick={downloadReportText}
-                  type="button"
-                >
-                  TXT İndir
+                <button className="whisper-btn" onClick={downloadReportText} type="button">
+                  TXT Dışa Aktar
                 </button>
               </div>
             </div>
 
-            <section className="report-section report-cover">
-              <div className="executive-hero">
-                <div className="score-card">
-                  <ScoreGauge score={report.security_score} />
-                  <div className="score-meta">
-                    <span className="eyebrow">Güvenlik Skoru</span>
-                    <strong>
-                      {report.iso_27005_risk_level
-                        ? `Risk: ${report.iso_27005_risk_level}`
-                        : "Genel Değerlendirme"}
-                    </strong>
-                    <small>{new Date(report.checked_at).toLocaleString("tr-TR")}</small>
-                  </div>
-                </div>
-
-                <div className="kpi-bento">
-                  <div className="kpi-tile">
-                    <span>Toplam Bulgu</span>
-                    <strong>{report.findings.length}</strong>
-                  </div>
-                  <div className="kpi-tile kpi-critical">
-                    <span>Kritik &amp; Yüksek</span>
-                    <strong>{distribution.critical + distribution.high}</strong>
-                  </div>
-                  <div className="kpi-tile">
-                    <span>HTTP Durumu</span>
-                    <strong>{report.http_status ? `HTTP ${report.http_status}` : "—"}</strong>
-                  </div>
-                  <div className="kpi-tile">
-                    <span>TLS / SSL</span>
-                    <strong className={report.tls.valid ? "text-ok" : "text-danger"}>
-                      {report.tls.valid ? "Geçerli" : "Yok / Hatalı"}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-
-              {report.executive_summary && (
-                <div className="exec-summary-box">
-                  <h3>Yönetici Özeti</h3>
-                  <p>{report.executive_summary}</p>
-                </div>
-              )}
-
-              <p className="legal-banner">
-                Bu rapor yalnızca yetki sahibi olunan hedefler için karar destek amaçlı
-                üretilmiştir. Önerilen kod değişiklikleri canlı ortama alınmadan önce test
-                edilmelidir.
-              </p>
-            </section>
-
-            <section className="report-section">
-              <div className="section-title-row">
-                <h3>Risk Dağılımı &amp; OWASP Top 10 Analizi</h3>
-              </div>
-
-              <div className="sev-strip">
-                {SEVERITY_LABELS.map((sev) => (
-                  <div className={`sev-tile sev-${sev}`} key={sev}>
-                    <span>{SEVERITY_TR[sev]}</span>
-                    <strong>{distribution[sev]}</strong>
-                  </div>
-                ))}
-              </div>
-
-              <Suspense fallback={<p className="muted-text">Grafikler yükleniyor…</p>}>
-                <ReportCharts
-                  history={scanHistory}
-                  owasp={getOwaspDistribution(report)}
-                  severity={distribution}
-                />
-              </Suspense>
-            </section>
-
-            <section className="report-section">
-              <div className="section-title-row">
+            {/* Puan & KPI Şeridi */}
+            <div className="report-hero-strip pdf-keep-together">
+              <div className="score-block">
+                <RadialScore score={report.security_score} />
                 <div>
-                  <h3>Ayrıntılı Zafiyet Kartları &amp; Çözüm Kodları</h3>
-                  {report.finding_locations_summary && (
-                    <p className="muted-text">{report.finding_locations_summary}</p>
-                  )}
+                  <span className="kicker">ISO 27005 RİSK</span>
+                  <strong className="risk-label">
+                    {report.iso_27005_risk_level ?? "Değerlendirildi"}
+                  </strong>
+                  <span className="tls-note">
+                    TLS: {report.tls.valid ? "Geçerli Sertifika" : "Yok / Hatalı"}
+                  </span>
                 </div>
+              </div>
 
-                <div className="filter-tabs" data-html2canvas-ignore="true">
-                  <button
-                    className={`filter-tab ${severityFilter === "all" ? "is-active" : ""}`}
-                    onClick={() => setSeverityFilter("all")}
-                    type="button"
-                  >
-                    Tümü ({report.findings.length})
-                  </button>
-                  {(["critical", "high", "medium", "low", "info"] as Severity[]).map((sev) =>
-                    distribution[sev] > 0 ? (
+              <div className="metric-strip">
+                <div className="metric-cell">
+                  <span>Toplam Bulgu</span>
+                  <strong>{report.findings.length}</strong>
+                </div>
+                <div className="metric-cell">
+                  <span>Kritik</span>
+                  <strong className="c-crit">{distribution.critical}</strong>
+                </div>
+                <div className="metric-cell">
+                  <span>Yüksek</span>
+                  <strong className="c-high">{distribution.high}</strong>
+                </div>
+                <div className="metric-cell">
+                  <span>Orta</span>
+                  <strong className="c-med">{distribution.medium}</strong>
+                </div>
+                <div className="metric-cell">
+                  <span>Düşük / Bilgi</span>
+                  <strong className="c-low">
+                    {distribution.low + distribution.info}
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Ciddiyet Spektrum Çubuğu */}
+            {totalSeverityCount > 0 && (
+              <div className="spectrum-bar" aria-label="Ciddiyet dağılım çubuğu">
+                {SEVERITY_LABELS.map((sev) =>
+                  distribution[sev] > 0 ? (
+                    <span
+                      className={`spec-${sev}`}
+                      key={sev}
+                      style={{ width: `${(distribution[sev] / totalSeverityCount) * 100}%` }}
+                      title={`${SEVERITY_TR[sev]}: ${distribution[sev]}`}
+                    />
+                  ) : null,
+                )}
+              </div>
+            )}
+
+            {/* Sekme Çubuğu */}
+            {!pdfMode && (
+              <div className="segmented-tabs" data-html2canvas-ignore="true" role="tablist">
+                <button
+                  className={activeTab === "overview" ? "seg-tab is-active" : "seg-tab"}
+                  onClick={() => setActiveTab("overview")}
+                  role="tab"
+                  type="button"
+                >
+                  Genel Bakış &amp; Grafikler
+                </button>
+                <button
+                  className={activeTab === "findings" ? "seg-tab is-active" : "seg-tab"}
+                  onClick={() => setActiveTab("findings")}
+                  role="tab"
+                  type="button"
+                >
+                  Zafiyetler ({report.findings.length})
+                </button>
+                <button
+                  className={activeTab === "infra" ? "seg-tab is-active" : "seg-tab"}
+                  onClick={() => setActiveTab("infra")}
+                  role="tab"
+                  type="button"
+                >
+                  Altyapı &amp; 10 Motor
+                </button>
+              </div>
+            )}
+
+            {/* SEKME 1: GENEL BAKIŞ */}
+            {(pdfMode || activeTab === "overview") && (
+              <section className="tab-pane">
+                {report.executive_summary && (
+                  <div className="summary-glass pdf-keep-together">
+                    <span className="kicker">YÖNETİCİ ÖZETİ</span>
+                    <p>{report.executive_summary}</p>
+                  </div>
+                )}
+
+                <Suspense fallback={<p className="muted-note">Grafikler yükleniyor…</p>}>
+                  <ReportCharts
+                    history={scanHistory}
+                    owasp={getOwaspDistribution(report)}
+                    severity={distribution}
+                  />
+                </Suspense>
+
+                <p className="legal-note">
+                  Bu rapor yalnızca yetki sahibi olunan hedefler için karar destek amaçlı
+                  üretilmiştir. Önerilen kod yamaları canlı ortama alınmadan önce test
+                  edilmelidir.
+                </p>
+              </section>
+            )}
+
+            {/* SEKME 2: ZAFİYETLER */}
+            {(pdfMode || activeTab === "findings") && (
+              <section className="tab-pane pdf-break">
+                <div className="findings-bar">
+                  <div>
+                    <h3>Tespit Edilen Zafiyetler</h3>
+                    {report.finding_locations_summary && (
+                      <p className="muted-note">{report.finding_locations_summary}</p>
+                    )}
+                  </div>
+
+                  {!pdfMode && (
+                    <div className="pill-filters" data-html2canvas-ignore="true">
                       <button
-                        className={`filter-tab ${severityFilter === sev ? "is-active" : ""}`}
-                        key={sev}
-                        onClick={() => setSeverityFilter(sev)}
+                        className={severityFilter === "all" ? "p-filter active" : "p-filter"}
+                        onClick={() => setSeverityFilter("all")}
                         type="button"
                       >
-                        {SEVERITY_TR[sev]} ({distribution[sev]})
+                        Tümü
                       </button>
-                    ) : null,
+                      {(["critical", "high", "medium", "low", "info"] as Severity[]).map(
+                        (sev) =>
+                          distribution[sev] > 0 ? (
+                            <button
+                              className={
+                                severityFilter === sev ? "p-filter active" : "p-filter"
+                              }
+                              key={sev}
+                              onClick={() => setSeverityFilter(sev)}
+                              type="button"
+                            >
+                              {SEVERITY_TR[sev]} ({distribution[sev]})
+                            </button>
+                          ) : null,
+                      )}
+                    </div>
                   )}
                 </div>
-              </div>
 
-              <ul className="findings-list">
-                {filteredFindings.length > 0 ? (
-                  filteredFindings.map((finding, index) => {
-                    const key = `${report.scan_id}-${finding.source_tool}-${index}`;
-                    return (
-                      <li
-                        className={`finding-card border-sev-${finding.severity}`}
-                        key={key}
-                      >
-                        <div className="finding-top pdf-keep-together">
-                          <div>
-                            <h4>{finding.title}</h4>
-                            <p className="finding-meta">
-                              <span className="meta-chip">{finding.owasp_category}</span>
-                              <span className="meta-chip">Motor: {finding.source_tool}</span>
-                              <span className="meta-chip">Olasılık: {finding.risk_likelihood}</span>
-                              <span className="meta-chip">İşleme: {finding.risk_treatment}</span>
-                            </p>
-                          </div>
-                          <span className={`severity-badge severity-${finding.severity}`}>
-                            {SEVERITY_TR[finding.severity]}
-                          </span>
-                        </div>
-
-                        <div className="finding-grid pdf-keep-together">
-                          <div>
-                            <strong>Konum</strong>
-                            <p>{finding.location}</p>
-                          </div>
-                          <div>
-                            <strong>CIA Etki Matrisi</strong>
-                            <p>
-                              Gizlilik: {finding.confidentiality_impact} · Bütünlük:{" "}
-                              {finding.integrity_impact} · Erişilebilirlik:{" "}
-                              {finding.availability_impact}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="finding-section pdf-keep-together">
-                          <strong>Tehdit Senaryosu &amp; Etki</strong>
-                          <p>{finding.threat_scenario}</p>
-                          <p>{finding.impact}</p>
-                          <p>{finding.description}</p>
-                        </div>
-
-                        <div className="finding-section pdf-keep-together">
-                          <div className="action-columns">
-                            <div>
-                              <strong>Kısa Vadeli Aksiyonlar</strong>
-                              <ul>
-                                {finding.short_term_actions.map((a, i) => (
-                                  <li key={`s-${i}`}>{a}</li>
-                                ))}
-                              </ul>
-                            </div>
-                            <div>
-                              <strong>Uzun Vadeli Aksiyonlar</strong>
-                              <ul>
-                                {finding.long_term_actions.map((a, i) => (
-                                  <li key={`l-${i}`}>{a}</li>
-                                ))}
-                              </ul>
-                            </div>
-                          </div>
-
-                          <div className="code-window">
-                            <div className="code-window-bar">
-                              <div className="code-dots" aria-hidden="true">
-                                <span />
-                                <span />
-                                <span />
+                <div className="findings-stack">
+                  {filteredFindings.length > 0 ? (
+                    filteredFindings.map((finding, index) => {
+                      const key = `${report.scan_id}-${finding.source_tool}-${index}`;
+                      const isOpen = pdfMode || Boolean(openFindings[key]);
+                      return (
+                        <article
+                          className={`finding-row sev-line-${finding.severity}`}
+                          key={key}
+                        >
+                          <button
+                            className="finding-trigger"
+                            onClick={() => toggleFinding(key)}
+                            type="button"
+                          >
+                            <div className="finding-head-left">
+                              <span className={`sev-pill s-${finding.severity}`}>
+                                {SEVERITY_TR[finding.severity]}
+                              </span>
+                              <div>
+                                <h4>{finding.title}</h4>
+                                <div className="finding-tags">
+                                  <span>{finding.owasp_category}</span>
+                                  <span>·</span>
+                                  <span>{finding.source_tool}</span>
+                                  <span>·</span>
+                                  <span>{finding.location}</span>
+                                </div>
                               </div>
-                              <span className="code-label">Önerilen Düzeltme Kodu</span>
-                              <button
-                                className="copy-button"
-                                data-html2canvas-ignore="true"
-                                onClick={() => void copyRemediation(finding.remediation_code, key)}
-                                type="button"
-                              >
-                                {copiedFinding === key ? "Kopyalandı ✓" : "Kodu Kopyala"}
-                              </button>
                             </div>
-                            <pre className="remediation-code">
-                              <code>{finding.remediation_code}</code>
-                            </pre>
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })
-                ) : (
-                  <li className="empty-state">
-                    Seçili filtre için raporlanan zafiyet bulgusu bulunamadı.
-                  </li>
-                )}
-              </ul>
-            </section>
+                            {!pdfMode && <ChevronMark open={isOpen} />}
+                          </button>
 
-            <section className="report-section">
-              <h3>HTTP Güvenlik Başlıkları ve 10 Motor Özeti</h3>
-              <ul className="headers-grid">
-                {report.security_headers.map((h) => (
-                  <li className="header-pill-card" key={h.name}>
-                    <div className="header-title">
-                      <strong>{h.name}</strong>
-                      <span className={h.present ? "check-good" : "check-bad"}>
-                        {report.http_status === null
-                          ? "Bilinmiyor"
-                          : h.present
-                            ? "Mevcut"
-                            : "Eksik"}
-                      </span>
-                    </div>
-                    <p>{h.description}</p>
-                  </li>
-                ))}
-              </ul>
+                          {isOpen && (
+                            <div className="finding-body">
+                              <div className="cia-row">
+                                <span>Olasılık: <b>{finding.risk_likelihood}</b></span>
+                                <span>İşleme: <b>{finding.risk_treatment}</b></span>
+                                <span>Gizlilik: <b>{finding.confidentiality_impact}</b></span>
+                                <span>Bütünlük: <b>{finding.integrity_impact}</b></span>
+                                <span>Erişilebilirlik: <b>{finding.availability_impact}</b></span>
+                              </div>
 
-              <div className="engines-summary-grid">
-                {report.engines.map((engine) => {
-                  const msg =
-                    typeof engine.raw_summary.message === "string"
-                      ? engine.raw_summary.message
-                      : `Durum: ${engine.status}`;
-                  return (
-                    <div className="engine-summary-card pdf-keep-together" key={engine.tool_name}>
-                      <div className="header-title">
-                        <strong>{ENGINE_TITLES[engine.tool_name] ?? engine.tool_name}</strong>
-                        <span className={`engine-state state-${engine.status}`}>
-                          {engine.status}
+                              <div className="detail-prose">
+                                <p><strong>Tehdit Senaryosu:</strong> {finding.threat_scenario}</p>
+                                <p><strong>Etki:</strong> {finding.impact}</p>
+                                <p>{finding.description}</p>
+                              </div>
+
+                              <div className="actions-split">
+                                <div>
+                                  <span className="kicker">KISA VADELİ AKSİYONLAR</span>
+                                  <ul>
+                                    {finding.short_term_actions.map((a, i) => (
+                                      <li key={`s-${i}`}>{a}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                                <div>
+                                  <span className="kicker">UZUN VADELİ AKSİYONLAR</span>
+                                  <ul>
+                                    {finding.long_term_actions.map((a, i) => (
+                                      <li key={`l-${i}`}>{a}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              </div>
+
+                              <div className="ide-block">
+                                <div className="ide-bar">
+                                  <span className="ide-title">REMEDIATION PATCH</span>
+                                  <button
+                                    className="whisper-btn whisper-sm"
+                                    data-html2canvas-ignore="true"
+                                    onClick={() =>
+                                      void copyRemediation(finding.remediation_code, key)
+                                    }
+                                    type="button"
+                                  >
+                                    {copiedFinding === key ? "Kopyalandı ✓" : "Kodu Kopyala"}
+                                  </button>
+                                </div>
+                                <pre>
+                                  <code>{finding.remediation_code}</code>
+                                </pre>
+                              </div>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })
+                  ) : (
+                    <p className="muted-note">
+                      Bu kategoride raporlanan zafiyet bulunamadı.
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* SEKME 3: ALTYAPI & 10 MOTOR */}
+            {(pdfMode || activeTab === "infra") && (
+              <section className="tab-pane pdf-break">
+                <h3 className="pane-heading">HTTP Güvenlik Başlıkları</h3>
+                <div className="infra-grid">
+                  {report.security_headers.map((h) => (
+                    <div className="infra-card" key={h.name}>
+                      <div className="infra-top">
+                        <strong>{h.name}</strong>
+                        <span className={h.present ? "tag-ok" : "tag-miss"}>
+                          {report.http_status === null
+                            ? "Bilinmiyor"
+                            : h.present
+                              ? "Aktif"
+                              : "Eksik"}
                         </span>
                       </div>
-                      <p>{msg}</p>
-                      <small>{engine.findings.length} ham bulgu</small>
+                      <p>{h.description}</p>
                     </div>
-                  );
-                })}
-              </div>
-            </section>
+                  ))}
+                </div>
+
+                <h3 className="pane-heading" style={{ marginTop: 28 }}>
+                  10 Motor Telemetri Özeti
+                </h3>
+                <div className="infra-grid">
+                  {report.engines.map((engine) => {
+                    const msg =
+                      typeof engine.raw_summary.message === "string"
+                        ? engine.raw_summary.message
+                        : `Durum: ${engine.status}`;
+                    return (
+                      <div className="infra-card pdf-keep-together" key={engine.tool_name}>
+                        <div className="infra-top">
+                          <strong>{ENGINE_TITLES[engine.tool_name] ?? engine.tool_name}</strong>
+                          <span className={`eng-pill eng-${engine.status}`}>
+                            {engine.status}
+                          </span>
+                        </div>
+                        <p>{msg}</p>
+                        <small>{engine.findings.length} ham bulgu</small>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
           </section>
         )}
       </div>
