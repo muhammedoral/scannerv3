@@ -35,26 +35,23 @@ export const ObsidianBubbleWave: React.FC = () => {
     if (!ctx) return;
 
     let animationFrameId: number;
-    let width = (canvas.width = window.innerWidth * window.devicePixelRatio);
-    let height = (canvas.height = window.innerHeight * window.devicePixelRatio);
-    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+
+    const applySize = () => {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.scale(dpr, dpr);
+    };
+
+    applySize();
 
     const waves: RippleWave[] = [];
     const bubbles: GlassBubble[] = [];
 
-    // Arka plan dalgalanma merkezi ve enerjisi
     let waveOriginX = window.innerWidth * 0.5;
     let waveOriginY = window.innerHeight * 0.5;
     let waveEnergy = 0;
-
-    const handleResize = () => {
-      if (!canvas) return;
-      const dpr = window.devicePixelRatio || 1;
-      width = canvas.width = window.innerWidth * dpr;
-      height = canvas.height = window.innerHeight * dpr;
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.scale(dpr, dpr);
-    };
 
     const spawnEffect = (x: number, y: number) => {
       waveOriginX = x;
@@ -63,11 +60,10 @@ export const ObsidianBubbleWave: React.FC = () => {
 
       const maxR = Math.hypot(window.innerWidth, window.innerHeight) * 0.65;
 
-      // 1) İç içe 3 sıvı cam şok dalgası
       const waveConfigs = [
-        { delayRadius: 4, speed: 7.5, alpha: 0.55, lineWidth: 2.2, hue: '56, 189, 248' },   // Buz mavisi
-        { delayRadius: 0, speed: 5.4, alpha: 0.38, lineWidth: 1.5, hue: '129, 140, 248' },  // İndigo cam
-        { delayRadius: 0, speed: 3.8, alpha: 0.24, lineWidth: 1.0, hue: '52, 211, 153' },   // Zümrüt yansıma
+        { delayRadius: 4, speed: 7.5, alpha: 0.55, lineWidth: 2.2, hue: '56, 189, 248' },
+        { delayRadius: 0, speed: 5.4, alpha: 0.38, lineWidth: 1.5, hue: '129, 140, 248' },
+        { delayRadius: 0, speed: 3.8, alpha: 0.24, lineWidth: 1.0, hue: '52, 211, 153' },
       ];
 
       waveConfigs.forEach((cfg) => {
@@ -83,9 +79,8 @@ export const ObsidianBubbleWave: React.FC = () => {
         });
       });
 
-      // 2) Tıklama noktasından yükselen 18 adet 3D yansımalı cam baloncuk
       const tints = ['125, 211, 252', '165, 180, 252', '110, 231, 183', '224, 242, 254'];
-      for (let i = 0; i < 18; i++) {
+      for (let i = 0; i < 20; i++) {
         const angle = Math.random() * Math.PI * 2;
         const spread = Math.random() * 28;
         bubbles.push({
@@ -108,7 +103,7 @@ export const ObsidianBubbleWave: React.FC = () => {
       spawnEffect(e.clientX, e.clientY);
     };
 
-    window.addEventListener('resize', handleResize);
+    window.addEventListener('resize', applySize);
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
 
     let time = 0;
@@ -118,7 +113,6 @@ export const ObsidianBubbleWave: React.FC = () => {
       const vh = window.innerHeight;
       ctx.clearRect(0, 0, vw, vh);
 
-      // Arka plan sıvı dalgalanma alanı (tıklayınca canlanır)
       if (waveEnergy > 0.005) {
         const pulseRadius = 260 + (1 - waveEnergy) * 420;
         const bgGrad = ctx.createRadialGradient(
@@ -135,7 +129,6 @@ export const ObsidianBubbleWave: React.FC = () => {
         ctx.fillStyle = bgGrad;
         ctx.fillRect(0, 0, vw, vh);
 
-        // Arka plandaki mikro cam noktaların dalga geçişiyle parlaması
         const spacing = 46;
         for (let gx = spacing; gx < vw; gx += spacing) {
           for (let gy = spacing; gy < vh; gy += spacing) {
@@ -162,7 +155,6 @@ export const ObsidianBubbleWave: React.FC = () => {
         waveEnergy *= 0.968;
       }
 
-      // Şok dalgalarını çiz
       for (let i = waves.length - 1; i >= 0; i--) {
         const w = waves[i];
         w.radius += w.speed;
@@ -174,7 +166,6 @@ export const ObsidianBubbleWave: React.FC = () => {
           continue;
         }
 
-        // Dalga halesi (yumuşak ışık bandı)
         const ringGrad = ctx.createRadialGradient(
           w.x,
           w.y,
@@ -192,7 +183,6 @@ export const ObsidianBubbleWave: React.FC = () => {
         ctx.fillStyle = ringGrad;
         ctx.fill();
 
-        // İnce keskin cam dalga çizgisi
         ctx.beginPath();
         ctx.arc(w.x, w.y, w.radius, 0, Math.PI * 2);
         ctx.strokeStyle = `rgba(${w.hue}, ${w.alpha})`;
@@ -200,7 +190,6 @@ export const ObsidianBubbleWave: React.FC = () => {
         ctx.stroke();
       }
 
-      // 3D Cam Baloncukları çiz
       for (let i = bubbles.length - 1; i >= 0; i--) {
         const b = bubbles[i];
         b.life += 1;
@@ -217,7 +206,6 @@ export const ObsidianBubbleWave: React.FC = () => {
           continue;
         }
 
-        // Baloncuk gövdesi (şeffaf cam küre)
         const bGrad = ctx.createRadialGradient(
           b.x - b.radius * 0.3,
           b.y - b.radius * 0.3,
@@ -236,12 +224,10 @@ export const ObsidianBubbleWave: React.FC = () => {
         ctx.fillStyle = bGrad;
         ctx.fill();
 
-        // Baloncuk dış cam çerçevesi
         ctx.strokeStyle = `rgba(${b.tint}, ${0.55 * currentAlpha})`;
         ctx.lineWidth = 0.9;
         ctx.stroke();
 
-        // Sol üst parlak cam yansıması (specular glint)
         ctx.beginPath();
         ctx.arc(
           b.x - b.radius * 0.34,
@@ -261,7 +247,7 @@ export const ObsidianBubbleWave: React.FC = () => {
 
     return () => {
       cancelAnimationFrame(animationFrameId);
-      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('resize', applySize);
       window.removeEventListener('pointerdown', onPointerDown);
     };
   }, []);

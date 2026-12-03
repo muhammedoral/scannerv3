@@ -658,7 +658,7 @@ export default function App() {
             </span>
           </div>
 
-          <span className="kicker">SCANNERV3 · AUTONOMOUS SECURITY ENGINE</span>
+          <span className="kicker">BERSEZ</span>
           <h1 className="portal-title">Erişim Doğrulaması</h1>
 
           <form
@@ -707,12 +707,6 @@ export default function App() {
               {authError}
             </p>
           )}
-
-          <div className="portal-telemetry">
-            <span>NMAP · ZAP · NUCLEI · WAPITI · SSLYZE</span>
-            <span className="sep">/</span>
-            <span>GEMINI AI ANALYTICS</span>
-          </div>
         </section>
       </main>
     );
