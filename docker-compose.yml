@@ -1,0 +1,140 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: scanner
+      POSTGRES_USER: scanner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-guclu-db-sifresi}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scanner -d scanner"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - scanner
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - redis_data:/data
+    networks:
+      - scanner
+
+  api:
+    build:
+      context: ./backend
+      args:
+        INSTALL_NMAP: "false"
+        INSTALL_NUCLEI: "false"
+        INSTALL_NIKTO: "false"
+        INSTALL_WAPITI: "false"
+        INSTALL_FFUF: "false"
+        INSTALL_CMSEEK: "false"
+        INSTALL_SSLYZE: "false"
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      DATABASE_URL: postgresql+psycopg://scanner:${POSTGRES_PASSWORD:-guclu-db-sifresi}@db:5432/scanner
+      REDIS_URL: redis://redis:6379/0
+      FRONTEND_ORIGIN: "*"
+      ALLOWED_TARGETS: ""
+      LAB_MODE_ENABLED: "false"
+      RATE_LIMITS_ENABLED: "false"
+      ADMIN_ACCESS_KEY: ${ADMIN_ACCESS_KEY}
+      LAB_ZAP_API_URL: http://zap:8080
+      LAB_ZAP_API_KEY: ${LAB_ZAP_API_KEY:-scannerv3-zap-key}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - scanner
+      - api_access
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      api:
+        condition: service_started
+    networks:
+      - api_access
+
+  worker:
+    build:
+      context: ./backend
+      args:
+        INSTALL_NMAP: "true"
+        INSTALL_NUCLEI: "true"
+        INSTALL_NIKTO: "true"
+        INSTALL_WAPITI: "true"
+        INSTALL_FFUF: "true"
+        INSTALL_CMSEEK: "true"
+        INSTALL_SSLYZE: "true"
+    restart: unless-stopped
+    command: celery -A app.worker.celery_app worker --loglevel=INFO --concurrency=1
+    environment:
+      DATABASE_URL: postgresql+psycopg://scanner:${POSTGRES_PASSWORD:-guclu-db-sifresi}@db:5432/scanner
+      REDIS_URL: redis://redis:6379/0
+      ALLOWED_TARGETS: ""
+      LAB_MODE_ENABLED: "false"
+      RATE_LIMITS_ENABLED: "false"
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      LAB_ZAP_API_URL: http://zap:8080
+      LAB_ZAP_API_KEY: ${LAB_ZAP_API_KEY:-scannerv3-zap-key}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ADMIN_ACCESS_KEY: ${ADMIN_ACCESS_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      zap:
+        condition: service_started
+    networks:
+      - scanner
+      - api_access
+
+  zap:
+    image: ghcr.io/zaproxy/zaproxy:stable
+    restart: unless-stopped
+    command:
+      - zap.sh
+      - -daemon
+      - -host
+      - 0.0.0.0
+      - -port
+      - "8080"
+      - -config
+      - api.key=${LAB_ZAP_API_KEY:-scannerv3-zap-key}
+      - -config
+      - api.addrs.addr.name=.*
+      - -config
+      - api.addrs.addr.regex=true
+    networks:
+      - scanner
+      - api_access
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  scanner:
+    internal: true
+  api_access:

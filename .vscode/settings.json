@@ -1,0 +1,8 @@
+{
+  "python.terminal.useEnvFile": true,
+  "python.analysis.extraPaths": ["./backend"],
+  "python.analysis.typeCheckingMode": "basic",
+  "python.analysis.diagnosticSeverityOverrides": {
+    "reportMissingImports": "none"
+  }
+}
