@@ -4,7 +4,7 @@ import {
   useEffect,
   useState,
   type FormEvent,
-  type MouseEvent,
+  type PointerEvent,
 } from "react";
 
 const ReportCharts = lazy(() => import("./ReportCharts"));
@@ -175,12 +175,6 @@ const SEVERITY_TR: Record<Severity, string> = {
   info: "Bilgi",
   unknown: "Belirsiz",
 };
-
-function handleSpotlightMove(e: MouseEvent<HTMLElement>) {
-  const rect = e.currentTarget.getBoundingClientRect();
-  e.currentTarget.style.setProperty("--x", `${e.clientX - rect.left}px`);
-  e.currentTarget.style.setProperty("--y", `${e.clientY - rect.top}px`);
-}
 
 function getSeverityDistribution(report: ScanReport): SeverityDistribution {
   if (report.severity_distribution) return report.severity_distribution;
@@ -368,6 +362,7 @@ function RadialScore({ score }: { score: number | null }) {
 }
 
 export default function App() {
+  const [tapLights, setTapLights] = useState<{ id: number; x: number; y: number }[]>([]);
   const [authenticated, setAuthenticated] = useState(
     Boolean(sessionStorage.getItem(ADMIN_STORAGE_KEY)),
   );
@@ -389,6 +384,16 @@ export default function App() {
   const [openFindings, setOpenFindings] = useState<Record<string, boolean>>({});
   const [copiedFinding, setCopiedFinding] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  function triggerTapLight(event: PointerEvent<HTMLElement>) {
+    const id = Date.now() + Math.random();
+    const x = event.clientX;
+    const y = event.clientY;
+    setTapLights((prev) => [...prev.slice(-4), { id, x, y }]);
+    window.setTimeout(() => {
+      setTapLights((prev) => prev.filter((item) => item.id !== id));
+    }, 850);
+  }
 
   async function handleAdminLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -645,10 +650,18 @@ export default function App() {
   /* ================== GİRİŞ PORTALI ================== */
   if (!authenticated) {
     return (
-      <main className="canvas canvas-center" onMouseMove={handleSpotlightMove}>
+      <main className="canvas canvas-center" onPointerDown={triggerTapLight}>
         <div className="dot-matrix" aria-hidden="true" />
         <div className="aurora-horizon" aria-hidden="true" />
-        <div className="cursor-aura" aria-hidden="true" />
+        <div className="tap-layer" aria-hidden="true">
+          {tapLights.map((light) => (
+            <span
+              className="tap-light"
+              key={light.id}
+              style={{ left: `${light.x}px`, top: `${light.y}px` }}
+            />
+          ))}
+        </div>
 
         <section className="portal" aria-label="Yönetici erişimi">
           <div className="orbital-emblem" aria-hidden="true">
@@ -720,10 +733,18 @@ export default function App() {
   const isScanning = Boolean(scan && ["queued", "running"].includes(scan.status));
 
   return (
-    <main className="canvas" onMouseMove={handleSpotlightMove}>
+    <main className="canvas" onPointerDown={triggerTapLight}>
       <div className="dot-matrix" aria-hidden="true" />
       <div className="aurora-horizon" aria-hidden="true" />
-      <div className="cursor-aura" aria-hidden="true" />
+      <div className="tap-layer" aria-hidden="true">
+        {tapLights.map((light) => (
+          <span
+            className="tap-light"
+            key={light.id}
+            style={{ left: `${light.x}px`, top: `${light.y}px` }}
+          />
+        ))}
+      </div>
 
       {/* Yüzen Üst Şerit */}
       <header className="floating-nav">
@@ -832,10 +853,10 @@ export default function App() {
           )}
         </section>
 
-        {/* Boş Durumda Asimetrik Spotlight Bento Vitrini */}
+        {/* Boş Durumda Asimetrik Bento Vitrini */}
         {!domain && !scan && !report && (
           <section className="showcase-grid" aria-label="Mimari genel bakış">
-            <article className="spot-card spot-wide" onMouseMove={handleSpotlightMove}>
+            <article className="spot-card spot-wide">
               <div className="spot-content">
                 <span className="kicker">01 · ORKESTRASYON</span>
                 <h3>10 Motorlu Paralel Denetim Hattı</h3>
@@ -857,7 +878,7 @@ export default function App() {
               </div>
             </article>
 
-            <article className="spot-card" onMouseMove={handleSpotlightMove}>
+            <article className="spot-card">
               <div className="spot-content">
                 <span className="kicker">02 · RISK MOTORU</span>
                 <h3>ISO 27005 &amp; CIA Matrisi</h3>
@@ -874,7 +895,7 @@ export default function App() {
               </div>
             </article>
 
-            <article className="spot-card" onMouseMove={handleSpotlightMove}>
+            <article className="spot-card">
               <div className="spot-content">
                 <span className="kicker">03 · AKILLI ÇÖZÜM</span>
                 <h3>Kopyalanabilir Yama &amp; PDF</h3>
@@ -892,11 +913,7 @@ export default function App() {
 
         {/* Adım 2: İnce Onay Şeridi (Özel Switch ile) */}
         {domain && !scan && (
-          <section
-            className="glass-sheet verify-sheet"
-            onMouseMove={handleSpotlightMove}
-            aria-live="polite"
-          >
+          <section className="glass-sheet verify-sheet" aria-live="polite">
             <div className="sheet-top">
               <div>
                 <span className="kicker">HEDEF DOĞRULANDI · SSRF &amp; KARA LİSTE TEMİZ</span>
@@ -942,11 +959,7 @@ export default function App() {
 
         {/* Canlı Tarama Telemetri Merkezi */}
         {scan && (
-          <section
-            className="glass-sheet telemetry-sheet"
-            onMouseMove={handleSpotlightMove}
-            aria-live="polite"
-          >
+          <section className="glass-sheet telemetry-sheet" aria-live="polite">
             <div className="telemetry-grid">
               <div className="telemetry-left">
                 <span className="kicker">CANLI TELEMETRİ</span>
