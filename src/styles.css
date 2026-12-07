@@ -1843,3 +1843,27 @@ input {
   flex-wrap: wrap !important;
   overflow: hidden !important;
 }
+
+.pdf-export .finding-row,
+.pdf-export .finding-body,
+.pdf-export .detail-prose,
+.pdf-export .actions-split,
+.pdf-export .ide-block,
+.pdf-export .summary-glass,
+.pdf-export .infra-card,
+.pdf-export .report-hero-strip,
+.pdf-export .charts-grid > * {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.pdf-export .detail-prose p,
+.pdf-export .actions-split li {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.pdf-export .finding-row {
+  margin-bottom: 14px !important;
+  padding-bottom: 12px !important;
+}
