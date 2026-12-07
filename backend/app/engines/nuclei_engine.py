@@ -1,14 +1,34 @@
 import json
 import subprocess
+import threading
 from pathlib import Path
 
 from app.engines.base import EngineFinding, EngineResult, EngineStatus, Severity, is_in_scope_url
 from app.target_policy import LAB_TARGET_URL, validate_allowed_target_url
 
-NUCLEI_PROCESS_TIMEOUT_SECONDS = 240
+NUCLEI_PROCESS_TIMEOUT_SECONDS = 90
 NUCLEI_MAX_OUTPUT_BYTES = 10_000_000
 NUCLEI_MAX_FINDINGS = 500
-NUCLEI_TEMPLATES_DIR = "/opt/nuclei-templates"
+
+_TEMPLATE_ROOT_CANDIDATES = (
+    Path("/home/app/nuclei-templates"),
+    Path("/opt/nuclei-templates"),
+    Path.home() / "nuclei-templates",
+)
+
+_FAST_TEMPLATE_SUBDIRS = (
+    "http/technologies",
+    "http/exposures/configs",
+    "http/exposures/files",
+    "http/misconfiguration",
+    "ssl",
+)
+
+_EXCLUDED_TAGS = (
+    "dos,fuzz,intrusive,brute,aem,sap,citrix,vmware,fortinet,cisco,"
+    "paloalto,weblogic,exchange,sharepoint,jira,confluence,jenkins,"
+    "gitlab,kibana,elasticsearch"
+)
 
 _SEVERITY_MAP: dict[str, Severity] = {
     "info": "info",
@@ -39,92 +59,128 @@ def _failure(
     )
 
 
+def _find_templates_root() -> Path | None:
+    for candidate in _TEMPLATE_ROOT_CANDIDATES:
+        if (candidate / "http").is_dir():
+            return candidate
+    for candidate in _TEMPLATE_ROOT_CANDIDATES:
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def _build_template_args(templates_root: Path | None) -> list[str]:
+    if templates_root is None:
+        return ["-tags", "tech,misconfig,exposure,ssl,headers"]
+
+    args: list[str] = []
+    for rel in _FAST_TEMPLATE_SUBDIRS:
+        subdir = templates_root / rel
+        if subdir.exists():
+            args.extend(["-t", str(subdir)])
+
+    if args:
+        return args
+
+    http_dir = templates_root / "http"
+    return ["-t", str(http_dir if http_dir.is_dir() else templates_root)]
+
+
 def run_nuclei_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
     canonical_target = validate_allowed_target_url(target_url)
-
-    http_templates_dir = Path(NUCLEI_TEMPLATES_DIR) / "http"
-    template_arg = (
-        str(http_templates_dir)
-        if http_templates_dir.exists()
-        else NUCLEI_TEMPLATES_DIR
-    )
+    templates_root = _find_templates_root()
 
     command = [
         "nuclei",
         "-u",
         canonical_target,
-        "-t",
-        template_arg,
+        *_build_template_args(templates_root),
         "-severity",
         "info,low,medium,high,critical",
-        "-pt",
-        "http",
         "-etags",
-        "dos",
+        _EXCLUDED_TAGS,
         "-rl",
-        "50",
+        "150",
         "-c",
-        "10",
+        "35",
+        "-bs",
+        "25",
         "-timeout",
-        "10",
+        "5",
         "-retries",
-        "1",
+        "0",
+        "-mhe",
+        "15",
         "-no-interactsh",
         "-duc",
         "-jsonl",
         "-silent",
     ]
+
     try:
-        result = subprocess.run(
+        proc = subprocess.Popen(
             command,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=NUCLEI_PROCESS_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        detail = exc.stderr or ""
-        if isinstance(detail, bytes):
-            detail = detail.decode("utf-8", errors="replace")
-        return _failure(
-            "timed_out",
-            f"Nuclei {NUCLEI_PROCESS_TIMEOUT_SECONDS} saniyelik süre sınırına ulaştı.",
-            timeout_seconds=NUCLEI_PROCESS_TIMEOUT_SECONDS,
-            error=detail.strip()[-500:] or None,
+            encoding="utf-8",
+            errors="replace",
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return _failure("failed", f"Nuclei çalıştırılamadı: {str(exc)[:300]}")
 
-    output = result.stdout or ""
-    output_bytes = len(output.encode("utf-8"))
-    if result.returncode != 0:
-        return _failure(
-            "failed",
-            "Nuclei hata kodu ile sonlandı.",
-            exit_code=result.returncode,
-            error=(result.stderr or "").strip()[:500],
-        )
-    if output_bytes > NUCLEI_MAX_OUTPUT_BYTES:
-        return _failure(
-            "failed",
-            "Nuclei JSONL çıktısı boyut sınırını aştı.",
-            output_bytes=output_bytes,
-        )
+    stdout_lines: list[str] = []
+    stderr_chunks: list[str] = []
+    output_bytes = 0
+
+    def _read_stdout() -> None:
+        nonlocal output_bytes
+        if proc.stdout is None:
+            return
+        for line in proc.stdout:
+            line_bytes = len(line.encode("utf-8", errors="ignore"))
+            if output_bytes + line_bytes <= NUCLEI_MAX_OUTPUT_BYTES:
+                stdout_lines.append(line)
+                output_bytes += line_bytes
+
+    def _read_stderr() -> None:
+        if proc.stderr is None:
+            return
+        stderr_chunks.append(proc.stderr.read(8_192))
+
+    t_out = threading.Thread(target=_read_stdout, daemon=True)
+    t_err = threading.Thread(target=_read_stderr, daemon=True)
+    t_out.start()
+    t_err.start()
+
+    timed_out = False
+    try:
+        proc.wait(timeout=NUCLEI_PROCESS_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
+    t_out.join(timeout=3)
+    t_err.join(timeout=2)
+    stderr_text = "".join(stderr_chunks).strip()
 
     findings: list[EngineFinding] = []
     matches_found = 0
     out_of_scope_matches = 0
-    for line_number, line in enumerate(output.splitlines(), start=1):
-        if not line.strip():
+
+    for line in stdout_lines:
+        stripped = line.strip()
+        if not stripped or not stripped.startswith("{"):
             continue
         try:
-            record = json.loads(line)
+            record = json.loads(stripped)
         except json.JSONDecodeError:
-            return _failure(
-                "failed",
-                "Nuclei geçersiz JSONL döndürdü.",
-                line_number=line_number,
-            )
+            continue
         if not isinstance(record, dict):
             continue
 
@@ -186,14 +242,37 @@ def run_nuclei_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
                 )
             )
 
-    truncated = matches_found > NUCLEI_MAX_FINDINGS
+    if timed_out and matches_found == 0:
+        return _failure(
+            "timed_out",
+            f"Nuclei {NUCLEI_PROCESS_TIMEOUT_SECONDS} saniyelik süre sınırına ulaştı.",
+            timeout_seconds=NUCLEI_PROCESS_TIMEOUT_SECONDS,
+            error=stderr_text[-500:] or None,
+        )
+
+    if not timed_out and proc.returncode != 0 and matches_found == 0:
+        return _failure(
+            "failed",
+            "Nuclei hata kodu ile sonlandı.",
+            exit_code=proc.returncode,
+            error=stderr_text[:500] or None,
+        )
+
+    truncated = timed_out or matches_found > NUCLEI_MAX_FINDINGS
+    status: EngineStatus = "partial" if truncated else "completed"
+    msg = (
+        f"Nuclei {NUCLEI_PROCESS_TIMEOUT_SECONDS} sn sınırına kadar {matches_found} eşleşme topladı (kısmi)."
+        if timed_out
+        else f"Nuclei taramayı tamamladı ve {matches_found} eşleşme buldu."
+    )
     return EngineResult(
         tool_name="nuclei",
-        status="partial" if truncated else "completed",
+        status=status,
         findings=findings,
         raw_summary={
-            "message": f"Nuclei taramayı tamamladı ve {matches_found} eşleşme buldu.",
+            "message": msg,
             "target": canonical_target,
+            "templates_root": str(templates_root) if templates_root else "default",
             "output_bytes": output_bytes,
             "matches_found": matches_found,
             "out_of_scope_matches": out_of_scope_matches,

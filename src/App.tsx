@@ -666,31 +666,35 @@ export default function App() {
     setPdfMode(true);
     setError("");
 
-    await new Promise((resolve) => window.setTimeout(resolve, 250));
+    await new Promise((resolve) => window.setTimeout(resolve, 260));
     reportElement.classList.add("pdf-export");
     try {
       const { default: html2pdf } = await import("html2pdf.js");
       await html2pdf()
         .set({
-          margin: [12, 10, 12, 10],
+          margin: [10, 10, 10, 10],
           filename: `bersez-rapor-${report.scan_id.slice(0, 8)}.pdf`,
           image: { type: "jpeg", quality: 0.98 },
           html2canvas: {
             scale: 2,
             useCORS: true,
             backgroundColor: "#ffffff",
-            windowWidth: 820,
+            width: 700,
+            windowWidth: 740,
           },
           jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
           pagebreak: {
-            mode: ["css", "legacy"],
+            mode: ["avoid-all", "css", "legacy"],
             before: [".pdf-break"],
             avoid: [
               ".pdf-keep-together",
+              ".report-header",
+              ".report-hero-strip",
+              ".summary-glass",
+              ".chart-card",
+              ".history-panel",
               ".finding-row",
               ".infra-card",
-              ".summary-glass",
-              ".report-hero-strip",
             ],
           },
         })
