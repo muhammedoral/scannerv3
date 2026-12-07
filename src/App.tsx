@@ -133,7 +133,7 @@ const SCAN_STATUS_LABELS: Record<ScanJob["status"], string> = {
 };
 
 const ENGINE_PIPELINE: { key: string; label: string; tag: string; threshold: number }[] = [
-  { key: "nmap", label: "Nmap", tag: "PORTS", threshold: 45 },
+  { key: "nmap", label: "Nmap", tag: "PORTS-T4", threshold: 45 },
   { key: "zap", label: "OWASP ZAP", tag: "DAST", threshold: 55 },
   { key: "wapiti", label: "Wapiti", tag: "INJECT", threshold: 65 },
   { key: "nuclei", label: "Nuclei", tag: "CVE", threshold: 75 },
@@ -147,7 +147,7 @@ const ENGINE_PIPELINE: { key: string; label: string; tag: string; threshold: num
 ];
 
 const ENGINE_TITLES: Record<string, string> = {
-  nmap: "Nmap — Tüm Portlar (-p- -A -T2)",
+  nmap: "Nmap — Portlar, Sürümler & Eski Protokoller (-T4)",
   zap: "OWASP ZAP — Spider & Web Analizi",
   wapiti: "Wapiti — Form & Parametre Zafiyetleri",
   nuclei: "Nuclei — Güvenlik Şablonları",
@@ -1054,13 +1054,26 @@ export default function App() {
                 <span className="kicker">MOTOR YÜRÜTME MATRİSİ</span>
                 <div className="matrix-list">
                   {ENGINE_PIPELINE.map((item) => {
+                    const failedEngine = report?.engines?.find(
+                      (e) =>
+                        e.tool_name === item.key &&
+                        ["failed", "timed_out"].includes(e.status),
+                    );
+                    const isFailed =
+                      Boolean(failedEngine) ||
+                      (scan.status === "failed" &&
+                        scan.progress >= item.threshold - 9 &&
+                        scan.progress <= item.threshold);
                     const done =
-                      scan.progress > item.threshold || scan.status === "completed";
+                      !isFailed &&
+                      (scan.progress > item.threshold || scan.status === "completed");
                     const active =
+                      !isFailed &&
+                      !done &&
                       scan.status === "running" &&
                       scan.progress >= item.threshold - 9 &&
                       scan.progress <= item.threshold;
-                    const st = done ? "done" : active ? "active" : "wait";
+                    const st = isFailed ? "failed" : done ? "done" : active ? "active" : "wait";
                     return (
                       <div className={`matrix-row state-${st}`} key={item.key}>
                         <div className="matrix-name">
@@ -1069,7 +1082,13 @@ export default function App() {
                           <small>{item.tag}</small>
                         </div>
                         <span className="matrix-state">
-                          {done ? "Tamamlandı" : active ? "Çalışıyor…" : "Bekliyor"}
+                          {isFailed
+                            ? "Başarısız"
+                            : done
+                              ? "Tamamlandı"
+                              : active
+                                ? "Çalışıyor…"
+                                : "Bekliyor"}
                         </span>
                       </div>
                     );

@@ -7,6 +7,7 @@ from app.engines.base import EngineFinding, EngineResult, EngineStatus
 from app.target_policy import LAB_TARGET_URL, validate_allowed_target_url
 
 NMAP_MAX_XML_BYTES = 20_000_000
+NMAP_TIMEOUT_SECONDS = 120
 
 INSECURE_PROTOCOLS: dict[int, tuple[str, str, str]] = {
     21: (
@@ -71,9 +72,9 @@ def _failure(status: EngineStatus, message: str, **summary: object) -> EngineRes
 def _build_nmap_command(hostname: str, *, aggressive: bool) -> list[str]:
     scripts = "default,ssl-enum-ciphers,ssh2-enum-algos,http-server-header"
     profile_args = (
-        ["-p-", "-sV", "-O", "--script", scripts, "-T2"]
+        ["-p-", "-sV", "-O", "--script", scripts, "-T4"]
         if aggressive
-        else ["-p-", "-sT", "-sV", "--script", scripts, "-T2"]
+        else ["-p-", "-sT", "-sV", "--script", scripts, "-T4"]
     )
     return [
         "nmap",
@@ -82,6 +83,8 @@ def _build_nmap_command(hostname: str, *, aggressive: bool) -> list[str]:
         "-n",
         "--max-retries",
         "1",
+        "--host-timeout",
+        "90s",
         "-oX",
         "-",
         hostname,
@@ -93,7 +96,7 @@ def _run_subprocess(command: list[str]) -> subprocess.CompletedProcess[str]:
         command,
         capture_output=True,
         text=True,
-        timeout=None,
+        timeout=NMAP_TIMEOUT_SECONDS,
         check=False,
     )
 
@@ -104,7 +107,7 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
     if not hostname:
         return _failure("failed", "Hedef adresi geçerli bir alan adı içermiyor.")
 
-    scan_profile = "-p- -sV -O + protokol/sürüm betikleri"
+    scan_profile = "-p- -sV -O + protokol/sürüm betikleri (-T4)"
     try:
         result = _run_subprocess(_build_nmap_command(hostname, aggressive=True))
         stderr_lower = (result.stderr or "").lower()
@@ -113,8 +116,13 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             or "privileged" in stderr_lower
             or "operation not permitted" in stderr_lower
         ):
-            scan_profile = "-p- -sT -sV + protokol/sürüm betikleri"
+            scan_profile = "-p- -sT -sV + protokol/sürüm betikleri (-T4)"
             result = _run_subprocess(_build_nmap_command(hostname, aggressive=False))
+    except subprocess.TimeoutExpired:
+        return _failure(
+            "timed_out",
+            f"Nmap {NMAP_TIMEOUT_SECONDS} saniye içinde tamamlanamadı; sonraki motora geçildi.",
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         return _failure("failed", f"Nmap çalıştırılamadı: {str(exc)[:300]}")
 
@@ -203,7 +211,6 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             else ""
         )
 
-        # 1) Eski / şifresiz protokol uyarısı
         if port_number in INSECURE_PROTOCOLS:
             sev, proto_title, proto_desc = INSECURE_PROTOCOLS[port_number]
             findings.append(
@@ -221,7 +228,6 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
                 )
             )
 
-        # 2) Eski servis sürümü kontrolü (pasif CVE / sürüm analizi)
         banner_text = f"{product} {version}".strip().lower()
         if banner_text:
             for pattern, sev, ver_title, ver_desc in LEGACY_VERSION_RULES:
@@ -261,7 +267,6 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
                 continue
             script_observations.append({"id": script_id, "output": script_output})
 
-            # Eski TLS 1.0 / 1.1 veya zayıf şifre tespiti
             script_sev: str = "info"
             if script_id == "ssl-enum-ciphers" and any(
                 weak in script_output for weak in ("TLSv1.0", "TLSv1.1", "SSLv3", "RC4", "3DES")
