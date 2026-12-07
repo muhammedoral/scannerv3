@@ -1,3 +1,5 @@
+import base64
+import binascii
 import json
 import subprocess
 import tempfile
@@ -64,6 +66,7 @@ FFUF_WORDLIST = (
     "wp-login.php",
     "xmlrpc.php",
 )
+_FFUF_WORDLIST_SET = frozenset(FFUF_WORDLIST)
 
 
 def _failure(
@@ -81,6 +84,21 @@ def _failure(
 
 def _integer(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _decode_ffuf_word(raw_word: object) -> str | None:
+    if not isinstance(raw_word, str) or not raw_word:
+        return None
+    if raw_word in _FFUF_WORDLIST_SET:
+        return raw_word
+    try:
+        padded = raw_word + "=" * (-len(raw_word) % 4)
+        decoded = base64.b64decode(padded, validate=True).decode("utf-8")
+        if decoded and decoded.isprintable():
+            return decoded
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        pass
+    return raw_word
 
 
 def run_fuzz_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
@@ -168,13 +186,14 @@ def run_fuzz_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             continue
 
         inputs = record.get("input")
-        word = inputs.get("FUZZ") if isinstance(inputs, dict) else None
+        word = _decode_ffuf_word(inputs.get("FUZZ")) if isinstance(inputs, dict) else None
+        clean_word = word.lstrip("/") if word is not None else None
         raw_url = record.get("url")
         finding_url = (
             raw_url
             if isinstance(raw_url, str)
-            else urljoin(f"{canonical_target}/", word)
-            if isinstance(word, str)
+            else urljoin(f"{canonical_target}/", clean_word)
+            if clean_word is not None
             else None
         )
         if finding_url is None:
@@ -191,15 +210,20 @@ def run_fuzz_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             findings.append(
                 EngineFinding(
                     finding_id=f"ffuf-{observed_count}",
-                    title=f"Gizli dizin veya dosya: /{word}" if isinstance(word, str) else "Gizli dizin veya dosya",
+                    title=(
+                        f"Gizli dizin veya dosya: /{clean_word}"
+                        if clean_word
+                        else "Gizli dizin veya dosya"
+                    ),
                     severity="info",
                     description=(
-                        f"ffuf '{word if isinstance(word, str) else 'unknown'}' yolu için "
-                        f"HTTP {status_code} yanıtı tespit etti."
+                        f"ffuf '/{clean_word}' yolu için HTTP {status_code} yanıtı tespit etti."
+                        if clean_word
+                        else f"ffuf gizli bir yol için HTTP {status_code} yanıtı tespit etti."
                     ),
                     url=finding_url[:1_000],
                     evidence={
-                        "word": word[:200] if isinstance(word, str) else None,
+                        "word": clean_word[:200] if clean_word else None,
                         "status": status_code,
                         "length": _integer(record.get("length")),
                         "words": _integer(record.get("words")),
