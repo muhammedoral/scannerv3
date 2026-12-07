@@ -314,7 +314,7 @@ def prepare_scan(
             report["selected_engines"] = [s[0] for s in active_stages]
             report["scan_id"] = scan.id
             report["target_url"] = allowed_target
-            report["scan_mode"] = "lab" if is_lab_target else "external"
+            report["scan_mode"] = "lab" if is_lab_target else "public"
             session.add(ScanReport(scan_id=scan.id, results=report))
             scan.status = "completed"
             scan.progress = 100
