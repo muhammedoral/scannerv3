@@ -139,6 +139,7 @@ const ENGINE_PIPELINE: { key: string; label: string; tag: string; threshold: num
   { key: "nuclei", label: "Nuclei", tag: "CVE", threshold: 75 },
   { key: "nikto", label: "Nikto", tag: "SERVER", threshold: 82 },
   { key: "fuzz", label: "ffuf", tag: "FUZZ", threshold: 88 },
+  { key: "active_web", label: "Aktif Web", tag: "OWASP", threshold: 92 },
   { key: "cmseek", label: "CMSeeK", tag: "CMS", threshold: 94 },
   { key: "shodan", label: "Shodan", tag: "INTEL", threshold: 95 },
   { key: "observatory", label: "Observatory", tag: "HTTP", threshold: 96 },
@@ -152,6 +153,7 @@ const ENGINE_TITLES: Record<string, string> = {
   nuclei: "Nuclei — Güvenlik Şablonları",
   nikto: "Nikto — Sunucu & Dizin Kontrolleri",
   fuzz: "ffuf — Gizli Yol Keşfi",
+  active_web: "Aktif Web — OWASP Top 10 & Dosya/XSS/SQLi/Upload",
   cmseek: "CMSeeK — CMS & Sürüm Tespiti",
   shodan: "Shodan InternetDB — IP & CVE Gözlemleri",
   observatory: "Mozilla Observatory — HTTP Başlık Puanı",
@@ -209,7 +211,7 @@ function normalizeUserTarget(rawInput: string): string {
   try {
     parsed = new URL(candidate);
   } catch {
-    throw new Error("Geçerli bir alan adı girin (ör. testphp.vulnweb.com).");
+    throw new Error("Geçerli bir alan adı girin (ör. ornek-siteniz.com).");
   }
   if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
     throw new Error("Yalnızca geçerli HTTP veya HTTPS adresleri taranabilir.");
@@ -377,6 +379,7 @@ export default function App() {
   const [scanHistory, setScanHistory] = useState<ScanHistoryEntry[]>([]);
   const [authorizationConfirmed, setAuthorizationConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [archiveBusy, setArchiveBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfMode, setPdfMode] = useState(false);
   const [activeTab, setActiveTab] = useState<ReportTab>("overview");
@@ -512,7 +515,7 @@ export default function App() {
       setDomain({
         id: challenge.id,
         hostname: challenge.hostname,
-        verified: challenge.verified,
+        verified: true,
         dns_record_name: challenge.dns_record_name,
         dns_record_value: challenge.dns_record_value,
         expires_at: challenge.expires_at,
@@ -558,6 +561,75 @@ export default function App() {
       setError(err.message || "Tarama başlatılamadı.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function downloadSingleEngineArtifact(toolName: string) {
+    if (!report) return;
+    setError("");
+    try {
+      const ownerKey = domain
+        ? sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`) ?? ""
+        : "";
+      const adminKey = sessionStorage.getItem(ADMIN_STORAGE_KEY) ?? "";
+      const path = `/api/v1/scans/${report.scan_id}/artifacts/${encodeURIComponent(toolName)}`;
+      const requestUrl = API_BASE_URL ? new URL(path, API_BASE_URL).toString() : path;
+      const response = await fetch(requestUrl, {
+        headers: {
+          ...(adminKey ? { "X-Admin-Key": adminKey } : {}),
+          ...(ownerKey ? { "X-Domain-Key": ownerKey } : {}),
+        },
+      });
+      if (!response.ok) {
+        throw new Error(`${toolName} ham çıktısı indirilemedi (HTTP ${response.status}).`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${report.scan_id.slice(0, 8)}-${toolName}-raw.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Motor çıktısı indirilemedi.");
+    }
+  }
+
+  async function downloadAllArtifactsArchive() {
+    if (!report) return;
+    setArchiveBusy(true);
+    setError("");
+    try {
+      const ownerKey = domain
+        ? sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`) ?? ""
+        : "";
+      const adminKey = sessionStorage.getItem(ADMIN_STORAGE_KEY) ?? "";
+      const path = `/api/v1/scans/${report.scan_id}/artifacts-archive`;
+      const requestUrl = API_BASE_URL ? new URL(path, API_BASE_URL).toString() : path;
+      const response = await fetch(requestUrl, {
+        headers: {
+          ...(adminKey ? { "X-Admin-Key": adminKey } : {}),
+          ...(ownerKey ? { "X-Domain-Key": ownerKey } : {}),
+        },
+      });
+      if (!response.ok) {
+        throw new Error(`Arşiv indirilemedi (HTTP ${response.status}).`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `bersez-${report.scan_id.slice(0, 8)}-motor-arsivi.zip`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Toplu çıktı indirilemedi.");
+    } finally {
+      setArchiveBusy(false);
     }
   }
 
@@ -637,7 +709,6 @@ export default function App() {
     setError("");
   }
 
-  /* ================== GİRİŞ PORTALI ================== */
   /* ================== GİRİŞ PORTALI ================== */
   if (!authenticated) {
     return (
@@ -734,7 +805,7 @@ export default function App() {
           <div className="nav-meta">
             <span className="signal-tag">
               <span className="signal-dot" />
-              <span>10 Motor Hazır</span>
+              <span>11 Motor Hazır</span>
             </span>
             <button className="whisper-btn" onClick={handleLogout} type="button">
               Oturumu Kilitle
@@ -744,7 +815,7 @@ export default function App() {
       </header>
 
       <div className="stage" style={{ position: "relative", zIndex: 2 }}>
-        {/* Hero + Raycast Tarzı Tek Parça Komuta Barı */}
+        {/* Hero + Tek Parça Komuta Barı */}
         <section className={report ? "hero hero-compact" : "hero"}>
           {!report && (
             <div className="hero-eyebrow">
@@ -761,8 +832,8 @@ export default function App() {
 
           {!report && (
             <p className="display-sub">
-              10 bağımsız güvenlik motorunu tek hat üzerinde çalıştırın; zafiyetleri,
-              risk puanını ve doğrudan uygulanabilir çözüm kodlarını saniyeler içinde alın.
+              10 bağımsız güvenlik motoru ve aktif OWASP denetimlerini tek hat üzerinde çalıştırın;
+              zafiyetleri, risk puanını, ham çıktıları ve çözüm kodlarını saniyeler içinde alın.
             </p>
           )}
 
@@ -802,7 +873,7 @@ export default function App() {
                 type="submit"
               >
                 <span className="beam-btn-inner">
-                  <span>{busy ? "Doğrulanıyor" : "Hedefi Hazırla"}</span>
+                  <span>{busy ? "Hazırlanıyor" : "Hedefi Hazırla"}</span>
                   <ArrowMark />
                 </span>
               </button>
@@ -827,16 +898,17 @@ export default function App() {
           )}
         </section>
 
-        {/* Boş Durumda Asimetrik Bento Vitrini */}
+        {/* Boş Durumda Bento Vitrini */}
         {!domain && !scan && !report && (
           <section className="showcase-grid" aria-label="Mimari genel bakış">
             <article className="spot-card spot-wide">
               <div className="spot-content">
                 <span className="kicker">01 · ORKESTRASYON</span>
-                <h3>10 Motorlu Paralel Denetim Hattı</h3>
+                <h3>10 Motor + Aktif OWASP Denetim Hattı</h3>
                 <p>
-                  Nmap port keşfinden OWASP ZAP aktif taramasına, Nuclei CVE şablonlarından
-                  SSLyze TLS doğrulamasına kadar tüm katmanlar izole konteynerlerde yürütülür.
+                  Nmap port ve eski protokol analizinden OWASP ZAP aktif taramasına, Nuclei CVE
+                  şablonlarından zarararsız XSS/HTML/SQLi/dosya yükleme kontrollerine kadar tüm
+                  katmanlar çalışır.
                 </p>
                 <div className="mini-pipeline" aria-hidden="true">
                   <span>Nmap</span>
@@ -845,7 +917,7 @@ export default function App() {
                   <span>→</span>
                   <span>Nuclei</span>
                   <span>→</span>
-                  <span>Wapiti</span>
+                  <span>Aktif Web</span>
                   <span>→</span>
                   <span className="accent">Gemini AI</span>
                 </div>
@@ -854,11 +926,11 @@ export default function App() {
 
             <article className="spot-card">
               <div className="spot-content">
-                <span className="kicker">02 · RISK MOTORU</span>
-                <h3>ISO 27005 &amp; CIA Matrisi</h3>
+                <span className="kicker">02 · GÜVENLİK POLİTİKASI</span>
+                <h3>SSRF, Kara Liste &amp; Denetim Kaydı</h3>
                 <p>
-                  Her bulgu Gizlilik, Bütünlük ve Erişilebilirlik etkisine göre puanlanır;
-                  kritik öncelikler ayrıştırılır.
+                  Yasaklı hedefler engellenir; her sorgu ve tarama IP, zaman ve hedef bilgisiyle
+                  denetim kaydına yazılır.
                 </p>
                 <div className="mini-spectrum" aria-hidden="true">
                   <i style={{ width: "16%", background: "#f43f5e" }} />
@@ -871,26 +943,26 @@ export default function App() {
 
             <article className="spot-card">
               <div className="spot-content">
-                <span className="kicker">03 · AKILLI ÇÖZÜM</span>
-                <h3>Kopyalanabilir Yama &amp; PDF</h3>
+                <span className="kicker">03 · HAM ÇIKTI ARŞİVİ</span>
+                <h3>Tek Tuşla Tüm Motorlar &amp; PDF</h3>
                 <p>
-                  Mimarinize özel düzeltme kodları, kısa/uzun vadeli aksiyon planı ve tek
-                  tıkla kurumsal PDF çıktısı.
+                  Her motorun ham çıktısını ayrı ayrı veya tümünü motor klasörleriyle tek arşiv
+                  dosyasında indirin.
                 </p>
                 <code className="mini-code" aria-hidden="true">
-                  add_header X-Frame-Options "DENY";
+                  bersez-motor-arsivi.zip
                 </code>
               </div>
             </article>
           </section>
         )}
 
-        {/* Adım 2: İnce Onay Şeridi (Özel Switch ile) */}
+        {/* Adım 2: İnce Onay Şeridi */}
         {domain && !scan && (
           <section className="glass-sheet verify-sheet" aria-live="polite">
             <div className="sheet-top">
               <div>
-                <span className="kicker">HEDEF DOĞRULANDI · SSRF &amp; KARA LİSTE TEMİZ</span>
+                <span className="kicker">HEDEF HAZIR · SSRF &amp; KARA LİSTE TEMİZ</span>
                 <h2 className="sheet-domain">{domain.hostname}</h2>
               </div>
               <span className="status-chip chip-ok">Taramaya Hazır</span>
@@ -908,7 +980,7 @@ export default function App() {
               </span>
               <span className="switch-text">
                 <strong>{domain.hostname}</strong> üzerinde aktif güvenlik testi yapmaya
-                yasal yetkim olduğunu onaylıyorum.
+                yetkim olduğunu onaylıyorum.
               </span>
             </label>
 
@@ -916,7 +988,7 @@ export default function App() {
               <button
                 className="beam-btn"
                 disabled={busy || !authorizationConfirmed}
-                onClick={startScan}
+                onClick={() => void startScan()}
                 type="button"
               >
                 <span className="beam-btn-inner">
@@ -979,7 +1051,7 @@ export default function App() {
               </div>
 
               <div className="telemetry-right">
-                <span className="kicker">MOTOR YÜRÜTME MATRİSİ (10)</span>
+                <span className="kicker">MOTOR YÜRÜTME MATRİSİ</span>
                 <div className="matrix-list">
                   {ENGINE_PIPELINE.map((item) => {
                     const done =
@@ -1008,14 +1080,13 @@ export default function App() {
           </section>
         )}
 
-        {/* Akıllı Rapor Paneli (Sekmeli + PDF'te Tam Çıktı) */}
+        {/* Akıllı Rapor Paneli */}
         {report && distribution && (
           <section
             aria-live="polite"
             className="report-shell"
             id="scan-report-content"
           >
-            {/* Üst Özet Şeridi */}
             <div className="report-header">
               <div>
                 <span className="kicker">GÜVENLİK İSTİHBARAT RAPORU</span>
@@ -1031,7 +1102,7 @@ export default function App() {
                 <button
                   className="beam-btn"
                   disabled={pdfBusy}
-                  onClick={downloadReportPdf}
+                  onClick={() => void downloadReportPdf()}
                   type="button"
                 >
                   <span className="beam-btn-inner">
@@ -1041,10 +1112,17 @@ export default function App() {
                 <button className="whisper-btn" onClick={downloadReportText} type="button">
                   TXT Dışa Aktar
                 </button>
+                <button
+                  className="whisper-btn"
+                  disabled={archiveBusy}
+                  onClick={() => void downloadAllArtifactsArchive()}
+                  type="button"
+                >
+                  {archiveBusy ? "Arşivleniyor…" : "Tüm Motorları İndir"}
+                </button>
               </div>
             </div>
 
-            {/* Puan & KPI Şeridi */}
             <div className="report-hero-strip pdf-keep-together">
               <div className="score-block">
                 <RadialScore score={report.security_score} />
@@ -1085,7 +1163,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Ciddiyet Spektrum Çubuğu */}
             {totalSeverityCount > 0 && (
               <div className="spectrum-bar" aria-label="Ciddiyet dağılım çubuğu">
                 {SEVERITY_LABELS.map((sev) =>
@@ -1101,7 +1178,6 @@ export default function App() {
               </div>
             )}
 
-            {/* Sekme Çubuğu */}
             {!pdfMode && (
               <div className="segmented-tabs" data-html2canvas-ignore="true" role="tablist">
                 <button
@@ -1126,12 +1202,11 @@ export default function App() {
                   role="tab"
                   type="button"
                 >
-                  Altyapı &amp; 10 Motor
+                  Altyapı &amp; Motorlar
                 </button>
               </div>
             )}
 
-            {/* SEKME 1: GENEL BAKIŞ */}
             {(pdfMode || activeTab === "overview") && (
               <section className="tab-pane">
                 {report.executive_summary && (
@@ -1157,7 +1232,6 @@ export default function App() {
               </section>
             )}
 
-            {/* SEKME 2: ZAFİYETLER */}
             {(pdfMode || activeTab === "findings") && (
               <section className="tab-pane pdf-break">
                 <div className="findings-bar">
@@ -1296,7 +1370,6 @@ export default function App() {
               </section>
             )}
 
-            {/* SEKME 3: ALTYAPI & 10 MOTOR */}
             {(pdfMode || activeTab === "infra") && (
               <section className="tab-pane pdf-break">
                 <h3 className="pane-heading">HTTP Güvenlik Başlıkları</h3>
@@ -1319,7 +1392,7 @@ export default function App() {
                 </div>
 
                 <h3 className="pane-heading" style={{ marginTop: 28 }}>
-                  10 Motor Telemetri Özeti
+                  Motor Telemetri Özeti
                 </h3>
                 <div className="infra-grid">
                   {report.engines.map((engine) => {
@@ -1336,7 +1409,25 @@ export default function App() {
                           </span>
                         </div>
                         <p>{msg}</p>
-                        <small>{engine.findings.length} ham bulgu</small>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 12,
+                            marginTop: 10,
+                          }}
+                        >
+                          <small>{engine.findings.length} ham bulgu</small>
+                          <button
+                            className="whisper-btn whisper-sm"
+                            data-html2canvas-ignore="true"
+                            onClick={() => void downloadSingleEngineArtifact(engine.tool_name)}
+                            type="button"
+                          >
+                            Ham Dosyayı İndir
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

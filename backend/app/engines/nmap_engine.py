@@ -1,3 +1,4 @@
+import re
 import subprocess
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -7,18 +8,73 @@ from app.target_policy import LAB_TARGET_URL, validate_allowed_target_url
 
 NMAP_MAX_XML_BYTES = 20_000_000
 
+INSECURE_PROTOCOLS: dict[int, tuple[str, str, str]] = {
+    21: (
+        "high",
+        "Şifresiz FTP Protokolü Açık (Port 21)",
+        "FTP trafiği kimlik bilgilerini ve verileri düz metin (cleartext) iletir; SFTP/FTPS kullanılmalıdır.",
+    ),
+    23: (
+        "critical",
+        "Eski ve Şifresiz Telnet Protokolü Açık (Port 23)",
+        "Telnet tüm oturum verisini şifresiz iletir ve kimlik bilgisi dinleme saldırılarına açıktır; SSH ile değiştirilmelidir.",
+    ),
+    445: (
+        "high",
+        "Dışa Açık SMB Dosya Paylaşım Portu (Port 445)",
+        "İnternete açık SMB servisi eski protokol sürümlerinde (SMBv1/v2) uzaktan kod yürütme ve bilgi sızıntısı riski taşır.",
+    ),
+    3389: (
+        "medium",
+        "Dışa Açık Uzak Masaüstü Protokolü (RDP - Port 3389)",
+        "RDP servisi doğrudan internete açık bırakılmamalı, VPN ve NLA arkasında sınırlandırılmalıdır.",
+    ),
+}
+
+LEGACY_VERSION_RULES: list[tuple[str, str, str, str]] = [
+    (
+        r"apache httpd\s+2\.4\.(?:[0-9]|[1-4][0-9]|50)\b",
+        "high",
+        "Eski Apache HTTP Server Sürümü Tespit Edildi",
+        "Tespit edilen Apache 2.4.x sürümü bilinen yol geçişi (CVE-2021-41773 / CVE-2021-42013) ve HTTP kaçakçılığı zafiyetlerine açık olabilir.",
+    ),
+    (
+        r"openssh\s+[1-7]\.",
+        "medium",
+        "Eski OpenSSH Sürümü Tespit Edildi",
+        "OpenSSH 7.x ve altı sürümler güncel kriptografik sertleştirmelerden yoksundur; OpenSSH 9.x+ sürümüne yükseltilmelidir.",
+    ),
+    (
+        r"nginx\s+1\.(?:[0-9]|1[0-9]|2[0-4])\.",
+        "medium",
+        "Güncel Olmayan Nginx Sürümü Tespit Edildi",
+        "Eski Nginx sürümleri HTTP/2 Rapid Reset ve bellek yönetimi zafiyetleri içerebilir.",
+    ),
+    (
+        r"php/[457]\.",
+        "high",
+        "Yaşam Döngüsü Sona Ermiş (EOL) PHP Sürümü",
+        "Destek süresi bitmiş PHP sürümleri güvenlik yaması almamaktadır; PHP 8.2+ sürümüne geçilmelidir.",
+    ),
+]
+
 
 def _failure(status: EngineStatus, message: str, **summary: object) -> EngineResult:
     return EngineResult(
         tool_name="nmap",
         status=status,
         raw_summary={"message": message, **summary},
-        severity_hints={"open_port": "info"},
+        severity_hints={"open_port": "info", "legacy_protocol": "high"},
     )
 
 
 def _build_nmap_command(hostname: str, *, aggressive: bool) -> list[str]:
-    profile_args = ["-p-", "-A", "-T2"] if aggressive else ["-p-", "-sT", "-sV", "-sC", "-T2"]
+    scripts = "default,ssl-enum-ciphers,ssh2-enum-algos,http-server-header"
+    profile_args = (
+        ["-p-", "-sV", "-O", "--script", scripts, "-T2"]
+        if aggressive
+        else ["-p-", "-sT", "-sV", "--script", scripts, "-T2"]
+    )
     return [
         "nmap",
         *profile_args,
@@ -48,7 +104,7 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
     if not hostname:
         return _failure("failed", "Hedef adresi geçerli bir alan adı içermiyor.")
 
-    scan_profile = "-p- -A -T2"
+    scan_profile = "-p- -sV -O + protokol/sürüm betikleri"
     try:
         result = _run_subprocess(_build_nmap_command(hostname, aggressive=True))
         stderr_lower = (result.stderr or "").lower()
@@ -57,7 +113,7 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             or "privileged" in stderr_lower
             or "operation not permitted" in stderr_lower
         ):
-            scan_profile = "-p- -sT -sV -sC -T2 (root yetkisi olmadan tüm portlar)"
+            scan_profile = "-p- -sT -sV + protokol/sürüm betikleri"
             result = _run_subprocess(_build_nmap_command(hostname, aggressive=False))
     except (OSError, subprocess.SubprocessError) as exc:
         return _failure("failed", f"Nmap çalıştırılamadı: {str(exc)[:300]}")
@@ -112,10 +168,7 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
                     f"(doğruluk: %{os_accuracy}) olabileceğini belirledi."
                 ),
                 confidence="Medium",
-                evidence={
-                    "os_name": os_name,
-                    "os_accuracy": os_accuracy,
-                },
+                evidence={"os_name": os_name, "os_accuracy": os_accuracy},
             )
         )
 
@@ -149,6 +202,45 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             if service_node is not None
             else ""
         )
+
+        # 1) Eski / şifresiz protokol uyarısı
+        if port_number in INSECURE_PROTOCOLS:
+            sev, proto_title, proto_desc = INSECURE_PROTOCOLS[port_number]
+            findings.append(
+                EngineFinding(
+                    finding_id=f"nmap-legacy-proto-{port_number}",
+                    title=proto_title,
+                    severity=sev,  # type: ignore[arg-type]
+                    description=proto_desc,
+                    confidence="High",
+                    evidence={
+                        "port": port_number,
+                        "protocol": protocol,
+                        "service": service_name or None,
+                    },
+                )
+            )
+
+        # 2) Eski servis sürümü kontrolü (pasif CVE / sürüm analizi)
+        banner_text = f"{product} {version}".strip().lower()
+        if banner_text:
+            for pattern, sev, ver_title, ver_desc in LEGACY_VERSION_RULES:
+                if re.search(pattern, banner_text):
+                    findings.append(
+                        EngineFinding(
+                            finding_id=f"nmap-legacy-ver-{port_number}",
+                            title=f"{ver_title} ({product} {version})".strip(),
+                            severity=sev,  # type: ignore[arg-type]
+                            description=ver_desc,
+                            confidence="Medium",
+                            evidence={
+                                "port": port_number,
+                                "product": product,
+                                "version": version,
+                            },
+                        )
+                    )
+
         port_summary: dict[str, object] = {
             "port": port_number,
             "protocol": protocol,
@@ -168,15 +260,29 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             if not script_id or not script_output:
                 continue
             script_observations.append({"id": script_id, "output": script_output})
+
+            # Eski TLS 1.0 / 1.1 veya zayıf şifre tespiti
+            script_sev: str = "info"
+            if script_id == "ssl-enum-ciphers" and any(
+                weak in script_output for weak in ("TLSv1.0", "TLSv1.1", "SSLv3", "RC4", "3DES")
+            ):
+                script_sev = "high"
+
             script_findings.append(
                 EngineFinding(
                     finding_id=f"nmap-script-{protocol}-{port_number}-{script_id}",
-                    title=f"Nmap script: {script_id} (port {port_number})",
-                    severity="info",
-                    description=(
-                        f"Nmap {script_id} betiği hedef servis hakkında teknik veri topladı."
+                    title=(
+                        f"Eski TLS/Şifreleme Protokolü Tespit Edildi (port {port_number})"
+                        if script_sev == "high"
+                        else f"Nmap script: {script_id} (port {port_number})"
                     ),
-                    confidence="Medium",
+                    severity=script_sev,  # type: ignore[arg-type]
+                    description=(
+                        "Sunucu kullanımdan kalkmış TLS 1.0/1.1 veya zayıf şifreleme paketlerini destekliyor; yalnızca TLS 1.2 ve TLS 1.3 açık bırakılmalıdır."
+                        if script_sev == "high"
+                        else f"Nmap {script_id} betiği hedef servis hakkında teknik veri topladı."
+                    ),
+                    confidence="High" if script_sev == "high" else "Medium",
                     evidence={
                         "port": port_number,
                         "protocol": protocol,
@@ -185,6 +291,7 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
                     },
                 )
             )
+
         if script_observations:
             port_summary["scripts"] = script_observations
         open_ports.append(port_summary)
@@ -220,8 +327,8 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
         findings=findings,
         raw_summary={
             "message": (
-                f"Nmap ({scan_profile}) 65.535 TCP portunun tamamını taradı "
-                f"ve {len(open_ports)} açık port tespit etti."
+                f"Nmap ({scan_profile}) taramasını tamamladı, {len(open_ports)} açık port "
+                f"ve protokol/sürüm kontrolü gerçekleştirdi."
                 if host_status == "up"
                 else "Nmap hedef sunucunun erişilebilir olduğunu doğrulayamadı."
             ),
@@ -230,6 +337,7 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             "host_status": host_status,
             "os_matches": os_matches,
             "ports": open_ports,
+            "raw_xml": output[:50_000],
         },
-        severity_hints={"open_port": "info"},
+        severity_hints={"open_port": "info", "legacy_protocol": "high"},
     )

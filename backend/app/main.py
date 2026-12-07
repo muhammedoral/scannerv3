@@ -1,25 +1,29 @@
 import hmac
+import io
 import json
 import time
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from kombu.exceptions import OperationalError
-from sqlalchemy import select
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
+from app.audit_log import record_audit_event
 from app.config import settings
 from app.database import Base, SessionLocal, engine, get_db
 from app.domain_verification import (
     issue_owner_key,
     owner_key_matches,
 )
-from app.models import Domain, DomainAccess, Scan, ScanReport
+from app.models import AuditLog, Domain, DomainAccess, Scan, ScanReport
 from app.rate_limits import (
     DAILY_SCAN_LIMIT,
     DAILY_SCAN_WINDOW_SECONDS,
@@ -45,10 +49,12 @@ from app.target_policy import (
 )
 from app.tasks import prepare_scan
 
+AUDIT_JSONL_PATH = Path("/app/logs/audit.jsonl")
+
 
 def require_admin_access(
     x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
-) -> None:
+) -> str:
     if settings.admin_access_key is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -60,9 +66,13 @@ def require_admin_access(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Bu platform yalnızca yetkili yönetici erişimine açıktır. Geçersiz erişim anahtarı.",
         )
+    return x_admin_key.strip()
 
 
 def request_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
     return request.client.host if request.client else "unknown"
 
 
@@ -125,7 +135,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="ScannerV3 API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="ScannerV3 API", version="1.1.0", lifespan=lifespan)
 
 _allowed_origins = [
     origin.strip()
@@ -145,9 +155,49 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/api/v1/auth/check", dependencies=[Depends(require_admin_access)])
-def check_admin_auth() -> dict[str, bool]:
+@app.get("/api/v1/auth/check")
+def check_admin_auth(
+    http_request: Request,
+    admin_key: str = Depends(require_admin_access),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    record_audit_event(
+        db,
+        request=http_request,
+        actor_token=admin_key,
+        action="admin_login",
+        outcome="allowed",
+        detail="Yönetici oturumu doğrulandı.",
+        jsonl_path=AUDIT_JSONL_PATH,
+    )
+    db.commit()
     return {"authenticated": True}
+
+
+@app.get("/api/v1/audit-logs")
+def list_audit_logs(
+    limit: int = 100,
+    _: str = Depends(require_admin_access),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    safe_limit = max(1, min(500, limit))
+    rows = db.scalars(
+        select(AuditLog).order_by(desc(AuditLog.created_at)).limit(safe_limit)
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "created_at": row.created_at.isoformat(),
+            "actor_hash": row.actor_hash,
+            "client_ip": row.client_ip,
+            "action": row.action,
+            "outcome": row.outcome,
+            "hostname": row.hostname,
+            "scan_id": row.scan_id,
+            "detail": row.detail,
+        }
+        for row in rows
+    ]
 
 
 @app.get("/api/v1/targets", dependencies=[Depends(require_admin_access)])
@@ -164,12 +214,12 @@ def get_allowed_targets(http_response: Response) -> dict[str, list[str]]:
 @app.post(
     "/api/v1/domains/verification-challenges",
     response_model=DomainChallengeResponse,
-    dependencies=[Depends(require_admin_access)],
 )
 def create_domain_challenge(
     request: DomainChallengeRequest,
     http_request: Request,
     http_response: Response,
+    admin_key: str = Depends(require_admin_access),
     db: Session = Depends(get_db),
 ) -> DomainChallengeResponse:
     http_response.headers["Cache-Control"] = "no-store"
@@ -179,6 +229,17 @@ def create_domain_challenge(
             lab_mode_enabled=settings.lab_mode_enabled,
         )
     except TargetPolicyError as exc:
+        record_audit_event(
+            db,
+            request=http_request,
+            actor_token=admin_key,
+            action="target_lookup",
+            outcome="blocked",
+            hostname=request.hostname.strip().lower()[:253],
+            detail=f"Yasaklı/geçersiz hedef engellendi: {exc}",
+            jsonl_path=AUDIT_JSONL_PATH,
+        )
+        db.commit()
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     hostname = urlsplit(target_url).hostname
@@ -191,18 +252,30 @@ def create_domain_challenge(
             ("challenge-host", hostname, 100, 3600),
         )
     )
-    return _create_domain_challenge_record(hostname, request.owner_key, db)
+    challenge = _create_domain_challenge_record(hostname, request.owner_key, db)
+    record_audit_event(
+        db,
+        request=http_request,
+        actor_token=admin_key,
+        action="challenge_created",
+        outcome="allowed",
+        hostname=hostname,
+        detail="Hedef hazırlandı (domain sahiplik kontrolü geçici olarak kapalı).",
+        jsonl_path=AUDIT_JSONL_PATH,
+    )
+    db.commit()
+    return challenge
 
 
 @app.post(
     "/api/v1/lab/verification-challenges",
     response_model=DomainChallengeResponse,
-    dependencies=[Depends(require_admin_access)],
 )
 def create_lab_challenge(
     lab_request: LabChallengeRequest,
     http_request: Request,
     http_response: Response,
+    admin_key: str = Depends(require_admin_access),
     db: Session = Depends(get_db),
 ) -> DomainChallengeResponse:
     if not settings.lab_mode_enabled:
@@ -220,22 +293,30 @@ def create_lab_challenge(
             ("lab-challenge-target", LAB_TARGET_HOSTNAME, 100, 3600),
         )
     )
-    return _create_domain_challenge_record(
-        LAB_TARGET_HOSTNAME,
-        lab_request.owner_key,
+    challenge = _create_domain_challenge_record(LAB_TARGET_HOSTNAME, lab_request.owner_key, db)
+    record_audit_event(
         db,
+        request=http_request,
+        actor_token=admin_key,
+        action="lab_challenge_created",
+        outcome="allowed",
+        hostname=LAB_TARGET_HOSTNAME,
+        detail="Yerel laboratuvar hedefi hazırlandı.",
+        jsonl_path=AUDIT_JSONL_PATH,
     )
+    db.commit()
+    return challenge
 
 
 @app.post(
     "/api/v1/domains/{domain_id}/verify",
     response_model=VerifyDomainResponse,
-    dependencies=[Depends(require_admin_access)],
 )
 def verify_domain(
     domain_id: str,
     http_request: Request,
     x_domain_key: str = Header(alias="X-Domain-Key"),
+    admin_key: str = Depends(require_admin_access),
     db: Session = Depends(get_db),
 ) -> VerifyDomainResponse:
     domain = db.get(Domain, domain_id)
@@ -251,14 +332,8 @@ def verify_domain(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     access = db.get(DomainAccess, domain.id)
-    if access is None:
-        raise HTTPException(status_code=403, detail="Alan adı doğrulama anahtarı bulunamadı.")
-
-    if not (domain.verified_at and owner_key_matches(x_domain_key, access.owner_key_hash)):
-        raise HTTPException(
-            status_code=403,
-            detail="Hedef anahtarı geçersiz veya hedef henüz doğrulanmadı.",
-        )
+    if access is None or not owner_key_matches(x_domain_key, access.owner_key_hash):
+        raise HTTPException(status_code=403, detail="Alan adı erişim anahtarı geçersiz.")
 
     enforce_rate_limits(
         (
@@ -266,6 +341,23 @@ def verify_domain(
             ("verify-domain", domain.id, 100, 3600),
         )
     )
+
+    if domain.verified_at is None:
+        domain.verified_at = datetime.now(timezone.utc)
+        domain.verification_token_hash = None
+        domain.challenge_expires_at = None
+
+    record_audit_event(
+        db,
+        request=http_request,
+        actor_token=admin_key,
+        action="domain_verify_bypassed",
+        outcome="allowed",
+        hostname=domain.hostname,
+        detail="Domain sahiplik kontrolü geçici olarak kapalı olduğu için onaylandı.",
+        jsonl_path=AUDIT_JSONL_PATH,
+    )
+    db.commit()
     return VerifyDomainResponse(id=domain.id, hostname=domain.hostname, verified=True)
 
 
@@ -273,13 +365,13 @@ def verify_domain(
     "/api/v1/scans",
     response_model=ScanResponse,
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_admin_access)],
 )
 def create_scan(
     request: ScanCreateRequest,
     http_request: Request,
     http_response: Response,
     x_domain_key: str = Header(alias="X-Domain-Key"),
+    admin_key: str = Depends(require_admin_access),
     db: Session = Depends(get_db),
 ) -> ScanResponse:
     http_response.headers["Cache-Control"] = "no-store"
@@ -290,17 +382,18 @@ def create_scan(
         )
 
     domain = db.get(Domain, request.domain_id)
-    if domain is None or domain.verified_at is None:
-        raise HTTPException(
-            status_code=403,
-            detail="Tarama başlatmadan önce alan adının sahipliğini doğrulayın.",
-        )
+    if domain is None:
+        raise HTTPException(status_code=404, detail="Alan adı kaydı bulunamadı.")
+
     access = db.get(DomainAccess, domain.id)
     if access is None or not owner_key_matches(x_domain_key, access.owner_key_hash):
         raise HTTPException(
             status_code=403,
-            detail="Bu doğrulanmış alan adının sahibi olduğunuzu kanıtlayan anahtar geçersiz.",
+            detail="Bu alan adına ait erişim anahtarı geçersiz.",
         )
+
+    if domain.verified_at is None:
+        domain.verified_at = datetime.now(timezone.utc)
 
     active_scan = db.scalar(
         select(Scan.id)
@@ -345,10 +438,21 @@ def create_scan(
         authorization_confirmed=True,
         status="queued",
         progress=0,
-        message="Tarama işi kuyruğa alındı.",
+        message="Tarama işi kuyruğa alındı; denetim kaydı oluşturuldu.",
     )
     db.add(scan)
     db.flush()
+    record_audit_event(
+        db,
+        request=http_request,
+        actor_token=admin_key,
+        action="scan_started",
+        outcome="allowed",
+        hostname=domain.hostname,
+        scan_id=scan.id,
+        detail=f"Tarama başlatıldı ({target_url}).",
+        jsonl_path=AUDIT_JSONL_PATH,
+    )
     db.commit()
     db.refresh(scan)
 
@@ -385,23 +489,166 @@ def get_scan(
 @app.get(
     "/api/v1/scans/{scan_id}/report",
     response_model=ScanReportResponse,
-    dependencies=[Depends(require_admin_access)],
 )
 def get_scan_report(
     scan_id: str,
+    http_request: Request,
     http_response: Response,
     x_domain_key: str = Header(alias="X-Domain-Key"),
+    admin_key: str = Depends(require_admin_access),
     db: Session = Depends(get_db),
 ) -> ScanReportResponse:
     http_response.headers["Cache-Control"] = "no-store"
-    get_authorized_scan(scan_id, x_domain_key, db)
+    scan = get_authorized_scan(scan_id, x_domain_key, db)
     report = db.get(ScanReport, scan_id)
     if report is None:
         raise HTTPException(
             status_code=409,
             detail="Tarama raporu henüz hazır değil.",
         )
+    record_audit_event(
+        db,
+        request=http_request,
+        actor_token=admin_key,
+        action="report_viewed",
+        outcome="allowed",
+        hostname=urlsplit(scan.target_url).hostname,
+        scan_id=scan_id,
+        detail="Tarama raporu görüntülendi.",
+        jsonl_path=AUDIT_JSONL_PATH,
+    )
+    db.commit()
     return ScanReportResponse.model_validate(report.results)
+
+
+@app.get("/api/v1/scans/{scan_id}/artifacts")
+def list_scan_artifacts(
+    scan_id: str,
+    x_domain_key: str = Header(alias="X-Domain-Key"),
+    _: str = Depends(require_admin_access),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    get_authorized_scan(scan_id, x_domain_key, db)
+    report = db.get(ScanReport, scan_id)
+    if report is None:
+        raise HTTPException(status_code=409, detail="Tarama raporu henüz hazır değil.")
+
+    engines = report.results.get("engines", [])
+    return {
+        "scan_id": scan_id,
+        "artifacts": [
+            {
+                "tool_name": eng.get("tool_name"),
+                "status": eng.get("status"),
+                "findings_count": len(eng.get("findings", [])),
+                "raw_summary": eng.get("raw_summary", {}),
+            }
+            for eng in engines
+            if isinstance(eng, dict)
+        ],
+    }
+
+
+@app.get("/api/v1/scans/{scan_id}/artifacts/{tool_name}")
+def download_scan_artifact(
+    scan_id: str,
+    tool_name: str,
+    http_request: Request,
+    x_domain_key: str = Header(alias="X-Domain-Key"),
+    admin_key: str = Depends(require_admin_access),
+    db: Session = Depends(get_db),
+) -> PlainTextResponse:
+    scan = get_authorized_scan(scan_id, x_domain_key, db)
+    report = db.get(ScanReport, scan_id)
+    if report is None:
+        raise HTTPException(status_code=409, detail="Tarama raporu henüz hazır değil.")
+
+    engines = report.results.get("engines", [])
+    matched = next(
+        (eng for eng in engines if isinstance(eng, dict) and eng.get("tool_name") == tool_name),
+        None,
+    )
+    if matched is None:
+        raise HTTPException(status_code=404, detail=f"'{tool_name}' motoruna ait çıktı bulunamadı.")
+
+    record_audit_event(
+        db,
+        request=http_request,
+        actor_token=admin_key,
+        action="artifact_downloaded",
+        outcome="allowed",
+        hostname=urlsplit(scan.target_url).hostname,
+        scan_id=scan_id,
+        detail=f"{tool_name} motorunun ham çıktısı indirildi.",
+        jsonl_path=AUDIT_JSONL_PATH,
+    )
+    db.commit()
+
+    content = json.dumps(matched, ensure_ascii=False, indent=2)
+    return PlainTextResponse(
+        content=content,
+        media_type="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{scan_id[:8]}-{tool_name}-raw.json"'
+        },
+    )
+
+
+@app.get("/api/v1/scans/{scan_id}/artifacts-archive")
+def download_all_artifacts_archive(
+    scan_id: str,
+    http_request: Request,
+    x_domain_key: str = Header(alias="X-Domain-Key"),
+    admin_key: str = Depends(require_admin_access),
+    db: Session = Depends(get_db),
+) -> Response:
+    scan = get_authorized_scan(scan_id, x_domain_key, db)
+    report = db.get(ScanReport, scan_id)
+    if report is None:
+        raise HTTPException(status_code=409, detail="Tarama raporu henüz hazır değil.")
+
+    engines = report.results.get("engines", [])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "ozet-rapor/rapor.json",
+            json.dumps(report.results, ensure_ascii=False, indent=2),
+        )
+        for idx, eng in enumerate(engines, start=1):
+            if not isinstance(eng, dict):
+                continue
+            raw_tool = str(eng.get("tool_name") or f"motor-{idx}").strip()
+            safe_folder = "".join(
+                ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in raw_tool
+            )
+            zf.writestr(
+                f"{safe_folder}/{safe_folder}-ham.json",
+                json.dumps(eng, ensure_ascii=False, indent=2),
+            )
+            raw_summary = eng.get("raw_summary")
+            if isinstance(raw_summary, dict) and isinstance(raw_summary.get("raw_xml"), str):
+                zf.writestr(f"{safe_folder}/{safe_folder}-ham.xml", raw_summary["raw_xml"])
+
+    record_audit_event(
+        db,
+        request=http_request,
+        actor_token=admin_key,
+        action="artifacts_archive_downloaded",
+        outcome="allowed",
+        hostname=urlsplit(scan.target_url).hostname,
+        scan_id=scan_id,
+        detail="Her motor için ayrı klasör ve ham dosya içeren arşiv indirildi.",
+        jsonl_path=AUDIT_JSONL_PATH,
+    )
+    db.commit()
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="bersez-{scan_id[:8]}-motor-arsivi.zip"'
+        },
+    )
 
 
 @app.get(

@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 
 from app.config import settings
 from app.database import SessionLocal
+from app.engines.active_web_engine import run_active_web_engine
 from app.engines.base import EngineResult
 from app.engines.cmseek_engine import run_cmseek_engine
 from app.engines.fuzz_engine import run_fuzz_engine
@@ -30,52 +31,57 @@ logger = logging.getLogger(__name__)
 _ENGINE_STAGES: tuple[tuple[int, str, Callable[[str], EngineResult]], ...] = (
     (
         45,
-        "Nmap (-A -T2), hedef sunucuda port, servis, işletim sistemi ve güvenlik script taraması yapıyor.",
+        "Aşama 1/11 — Nmap: Açık portlar, servis sürümleri ve eski protokoller (TLS/FTP/Telnet/SMB) taranıyor.",
         run_nmap_engine,
     ),
     (
         55,
-        "OWASP ZAP, hedef web uygulamasında Spider ve güvenlik analizi çalıştırıyor.",
+        "Aşama 2/11 — OWASP ZAP: Hedef web uygulamasında sayfa keşfi ve pasif/aktif güvenlik analizi yapılıyor.",
         run_zap_engine,
     ),
     (
         65,
-        "Wapiti, hedef sayfalardaki form, girdi ve parametrelerde web zafiyetlerini kontrol ediyor.",
+        "Aşama 3/11 — Wapiti: Form, girdi ve parametrelerde güvenlik zafiyetleri kontrol ediliyor.",
         run_wapiti_engine,
     ),
     (
         75,
-        "Nuclei, güvenlik şablonlarıyla hedef uygulamayı tarıyor.",
+        "Aşama 4/11 — Nuclei: Bilinen zafiyet ve yapılandırma şablonlarıyla tarama yapılıyor.",
         run_nuclei_engine,
     ),
     (
         82,
-        "Nikto, sunucu yapılandırması, dizinler ve HTTP başlıklarını inceliyor.",
+        "Aşama 5/11 — Nikto: Sunucu başlıkları, dizinler ve eski bileşen kontrolleri yürütülüyor.",
         run_nikto_engine,
     ),
     (
         88,
-        "ffuf, hedef üzerinde gizli dizin ve uç nokta keşfi yapıyor.",
+        "Aşama 6/11 — ffuf: Bağlantılar dışında gizli dizin ve dosya yolları keşfediliyor.",
         run_fuzz_engine,
     ),
     (
+        92,
+        "Aşama 7/11 — Aktif Web Denetimi: Hassas dosya arama, zararsız XSS/HTML, SQLi sinyali ve dosya yükleme testleri yapılıyor.",
+        run_active_web_engine,
+    ),
+    (
         94,
-        "CMSeeK, CMS, framework ve bileşen sürüm tespiti yapıyor.",
+        "Aşama 8/11 — CMSeeK: İçerik yönetim sistemi ve sürüm bilgisi tespit ediliyor.",
         run_cmseek_engine,
     ),
     (
         95,
-        "Shodan InternetDB, hedefin genel IP adresine ait açık servis ve CVE kayıtlarını sorguluyor.",
+        "Aşama 9/11 — Shodan InternetDB: Hedef IP için açık servis ve CVE kayıtları kontrol ediliyor.",
         run_shodan_engine,
     ),
     (
         96,
-        "Mozilla Observatory, güvenlik başlıkları ve HTTP sıkılaştırma puanını kontrol ediyor.",
+        "Aşama 10/11 — Mozilla Observatory: HTTP güvenlik başlıkları ve sıkılaştırma puanı değerlendiriliyor.",
         run_observatory_engine,
     ),
     (
         97,
-        "SSLyze, TLS/SSL sertifika ve şifreleme protokollerini analiz ediyor.",
+        "Aşama 11/11 — SSLyze: TLS/SSL sertifikası ve şifreleme protokolleri analiz ediliyor.",
         run_ssl_engine,
     ),
 )
@@ -92,7 +98,7 @@ def prepare_scan(scan_id: str) -> None:
 
         scan.status = "running"
         scan.progress = 5
-        scan.message = "Tarama işi arka plan worker'ı tarafından alındı."
+        scan.message = "Tarama işi arka plan worker'ı tarafından alındı; sahiplik ve denetim kaydı aktif."
         scan.updated_at = utc_now()
         session.commit()
 
@@ -109,7 +115,7 @@ def prepare_scan(scan_id: str) -> None:
                 )
 
             scan.progress = 35
-            scan.message = "Hedef HTTP, TLS ve güvenlik başlığı kontrolleri çalışıyor."
+            scan.message = "Ön Kontrol — Hedef HTTP erişimi, TLS sertifikası ve güvenlik başlıkları inceleniyor."
             scan.updated_at = utc_now()
             session.commit()
 
@@ -135,7 +141,7 @@ def prepare_scan(scan_id: str) -> None:
 
             scan.progress = 98
             scan.message = (
-                f"{settings.llm_provider.title()}, motor bulgularını akıllı güvenlik raporuna dönüştürüyor."
+                f"Son Aşama — {settings.llm_provider.title()}, motor bulgularını ve ham çıktıları analiz edip rapor hazırlıyor."
             )
             scan.updated_at = utc_now()
             session.commit()
@@ -144,11 +150,18 @@ def prepare_scan(scan_id: str) -> None:
                 target_url=allowed_target,
             )
 
-            report.update(analysis_result.model_dump(mode="json"))
-            report["engines"] = [
+            serialized_engines = [
                 engine_result.model_dump(mode="json")
                 for engine_result in engine_results
             ]
+
+            report.update(analysis_result.model_dump(mode="json"))
+            report["engines"] = serialized_engines
+            report["raw_artifacts"] = {
+                eng["tool_name"]: eng
+                for eng in serialized_engines
+                if isinstance(eng, dict) and eng.get("tool_name")
+            }
             report["scan_id"] = scan.id
             report["target_url"] = allowed_target
             report["scan_mode"] = "lab" if is_lab_target else "external"
@@ -156,8 +169,8 @@ def prepare_scan(scan_id: str) -> None:
             scan.status = "completed"
             scan.progress = 100
             scan.message = (
-                "HTTP/TLS, Nmap, ZAP, Wapiti, Nuclei, Nikto, ffuf, CMSeeK, "
-                "Shodan, Mozilla Observatory ve SSLyze taramaları ile yapay zekâ raporu tamamlandı."
+                "Denetim tamamlandı: Tüm motorlar, aktif OWASP/eski protokol kontrolleri, "
+                "ham çıktı dosyaları ve yapay zekâ raporu hazır."
             )
             scan.updated_at = utc_now()
             session.commit()
