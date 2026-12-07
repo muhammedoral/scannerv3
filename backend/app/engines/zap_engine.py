@@ -167,6 +167,20 @@ def run_zap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
         if not isinstance(raw_alerts, list):
             return _failed("ZAP uyarı listesi okunamadı.")
 
+        # Hedefe erişilemediğinde veya hiç sayfa/uyarı alınamadığında bunu açıkça bildir
+        if len(raw_alerts) == 0:
+            try:
+                urlopen(
+                    Request(canonical_target, method="HEAD", headers={"User-Agent": "BERSEZ/1.0"}),
+                    timeout=10,
+                )
+            except Exception as reach_exc:
+                return _failed(
+                    f"Hedef siteye ulaşılamadı veya yanıt vermedi ({type(reach_exc).__name__}).",
+                    target=canonical_target,
+                    reachable=False,
+                )
+
         findings: list[EngineFinding] = []
         for index, alert in enumerate(raw_alerts[:ZAP_MAX_ALERTS]):
             if not isinstance(alert, dict):
@@ -211,11 +225,9 @@ def run_zap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             findings=findings,
             raw_summary={
                 "message": (
-                    f"ZAP Spider ve güvenlik analizi tamamlandı; {len(findings)} bulgu kaydedildi."
+                    f"ZAP taraması tamamlandı; {len(findings)} bulgu kaydedildi."
                 ),
                 "target": canonical_target,
-                "spider_status": spider_status,
-                "records_remaining": records_remaining,
                 "alerts_received": min(len(raw_alerts), ZAP_MAX_ALERTS),
             },
             severity_hints={
