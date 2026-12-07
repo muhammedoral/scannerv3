@@ -1821,49 +1821,29 @@ input {
   }
 }
 /* PDF dışa aktarımda grafik ve kart taşmalarını engelle */
-.pdf-export,
-.pdf-export * {
-  max-width: 100% !important;
-  box-sizing: border-box !important;
+.pdf-export {
+  width: 760px !important;
+  max-width: 760px !important;
+  margin: 0 auto !important;
+  background: #ffffff !important;
+  color: #0f172a !important;
 }
 
-.pdf-export .recharts-wrapper,
-.pdf-export .recharts-responsive-container,
-.pdf-export canvas,
-.pdf-export svg {
-  max-width: 100% !important;
-  height: auto !important;
-}
-
+.pdf-export .findings-stack,
+.pdf-export .infra-grid,
 .pdf-export .charts-grid,
-.pdf-export .report-hero-strip,
-.pdf-export .metric-strip,
-.pdf-export .infra-grid {
-  grid-template-columns: 1fr !important;
-  flex-wrap: wrap !important;
-  overflow: hidden !important;
+.pdf-export .actions-split {
+  display: block !important;
 }
 
 .pdf-export .finding-row,
-.pdf-export .finding-body,
-.pdf-export .detail-prose,
-.pdf-export .actions-split,
-.pdf-export .ide-block,
-.pdf-export .summary-glass,
 .pdf-export .infra-card,
+.pdf-export .summary-glass,
 .pdf-export .report-hero-strip,
-.pdf-export .charts-grid > * {
-  break-inside: avoid !important;
-  page-break-inside: avoid !important;
-}
-
-.pdf-export .detail-prose p,
-.pdf-export .actions-split li {
-  break-inside: avoid !important;
-  page-break-inside: avoid !important;
-}
-
-.pdf-export .finding-row {
+.pdf-export .charts-grid > div {
+  display: block !important;
+  width: 100% !important;
   margin-bottom: 14px !important;
-  padding-bottom: 12px !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
 }
