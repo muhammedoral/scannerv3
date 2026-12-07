@@ -52,6 +52,10 @@ from app.tasks import prepare_scan
 AUDIT_JSONL_PATH = Path("/app/logs/audit.jsonl")
 
 
+class ScanCreatePayload(ScanCreateRequest):
+    selected_engines: list[str] | None = None
+
+
 def require_admin_access(
     x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
 ) -> str:
@@ -135,7 +139,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="ScannerV3 API", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="BERSEZ API", version="1.1.0", lifespan=lifespan)
 
 _allowed_origins = [
     origin.strip()
@@ -367,7 +371,7 @@ def verify_domain(
     status_code=status.HTTP_202_ACCEPTED,
 )
 def create_scan(
-    request: ScanCreateRequest,
+    request: ScanCreatePayload,
     http_request: Request,
     http_response: Response,
     x_domain_key: str = Header(alias="X-Domain-Key"),
@@ -431,6 +435,9 @@ def create_scan(
         )
     )
 
+    selected_engines = request.selected_engines
+    selected_label = ", ".join(selected_engines) if selected_engines else "tüm motorlar"
+
     scan = Scan(
         id=str(uuid4()),
         domain_id=domain.id,
@@ -450,14 +457,14 @@ def create_scan(
         outcome="allowed",
         hostname=domain.hostname,
         scan_id=scan.id,
-        detail=f"Tarama başlatıldı ({target_url}).",
+        detail=f"Tarama başlatıldı ({target_url}) — motorlar: {selected_label}.",
         jsonl_path=AUDIT_JSONL_PATH,
     )
     db.commit()
     db.refresh(scan)
 
     try:
-        prepare_scan.delay(scan.id)
+        prepare_scan.delay(scan.id, selected_engines)
     except OperationalError as exc:
         scan.status = "failed"
         scan.message = "İş kuyruğuna erişilemedi; tarama başlatılamadı."
@@ -589,7 +596,7 @@ def download_scan_artifact(
         content=content,
         media_type="application/json; charset=utf-8",
         headers={
-            "Content-Disposition": f'attachment; filename="{scan_id[:8]}-{tool_name}-raw.json"'
+            "Content-Disposition": f'attachment; filename="bersez-{scan_id[:8]}-{tool_name}-raw.json"'
         },
     )
 
@@ -637,7 +644,7 @@ def download_all_artifacts_archive(
         outcome="allowed",
         hostname=urlsplit(scan.target_url).hostname,
         scan_id=scan_id,
-        detail="Her motor için ayrı klasör ve ham dosya içeren arşiv indirildi.",
+        detail="Seçili motorlar için ayrı klasör ve ham dosya içeren arşiv indirildi.",
         jsonl_path=AUDIT_JSONL_PATH,
     )
     db.commit()
@@ -668,7 +675,7 @@ def scan_events(
             with SessionLocal() as session:
                 scan = session.get(Scan, scan_id)
                 if scan is None:
-                    yield "event: error\ndata: {\"detail\":\"Tarama işi bulunamadı.\"}\n\n"
+                    yield 'event: error\ndata: {"detail":"Tarama işi bulunamadı."}\n\n'
                     return
 
                 payload = ScanResponse.model_validate(scan).model_dump(mode="json")

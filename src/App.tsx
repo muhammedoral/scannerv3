@@ -119,8 +119,7 @@ type ScanReport = {
   owasp_distribution?: Record<string, number>;
 };
 
-const PROJECT_TITLE =
-  "Yapay Zekâ Destekli Web Uygulamaları Güvenlik Açığı Taraması ve Akıllı Raporlama Platformu";
+const PROJECT_TITLE = "BERSEZ — Web Güvenlik Denetim ve Raporlama Platformu";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
 const ADMIN_STORAGE_KEY = "scannerv3-admin-key";
 
@@ -132,22 +131,23 @@ const SCAN_STATUS_LABELS: Record<ScanJob["status"], string> = {
   completed: "Denetim Tamamlandı",
 };
 
-const ENGINE_PIPELINE: { key: string; label: string; tag: string; threshold: number }[] = [
-  { key: "nmap", label: "Nmap", tag: "PORTS-T4", threshold: 45 },
-  { key: "zap", label: "OWASP ZAP", tag: "DAST", threshold: 55 },
-  { key: "wapiti", label: "Wapiti", tag: "INJECT", threshold: 65 },
-  { key: "nuclei", label: "Nuclei", tag: "CVE", threshold: 75 },
-  { key: "nikto", label: "Nikto", tag: "SERVER", threshold: 82 },
-  { key: "fuzz", label: "ffuf", tag: "FUZZ", threshold: 88 },
-  { key: "active_web", label: "Aktif Web", tag: "OWASP", threshold: 92 },
-  { key: "cmseek", label: "CMSeeK", tag: "CMS", threshold: 94 },
-  { key: "shodan", label: "Shodan", tag: "INTEL", threshold: 95 },
-  { key: "observatory", label: "Observatory", tag: "HTTP", threshold: 96 },
-  { key: "sslyze", label: "SSLyze", tag: "TLS", threshold: 97 },
+const ENGINE_PIPELINE: { key: string; label: string; tag: string }[] = [
+  { key: "zap", label: "OWASP ZAP", tag: "DAST" },
+  { key: "wapiti", label: "Wapiti", tag: "INJECT" },
+  { key: "nuclei", label: "Nuclei", tag: "CVE" },
+  { key: "nikto", label: "Nikto", tag: "SERVER" },
+  { key: "fuzz", label: "ffuf", tag: "FUZZ" },
+  { key: "active_web", label: "Aktif Web", tag: "OWASP" },
+  { key: "cmseek", label: "CMSeeK", tag: "CMS" },
+  { key: "shodan", label: "Shodan", tag: "INTEL" },
+  { key: "observatory", label: "Observatory", tag: "HTTP" },
+  { key: "sslyze", label: "SSLyze", tag: "TLS" },
+  { key: "nmap", label: "Nmap", tag: "PORTS-T4" },
 ];
 
+const ALL_ENGINE_KEYS = ENGINE_PIPELINE.map((e) => e.key);
+
 const ENGINE_TITLES: Record<string, string> = {
-  nmap: "Nmap — Portlar, Sürümler & Eski Protokoller (-T4)",
   zap: "OWASP ZAP — Spider & Web Analizi",
   wapiti: "Wapiti — Form & Parametre Zafiyetleri",
   nuclei: "Nuclei — Güvenlik Şablonları",
@@ -158,6 +158,14 @@ const ENGINE_TITLES: Record<string, string> = {
   shodan: "Shodan InternetDB — IP & CVE Gözlemleri",
   observatory: "Mozilla Observatory — HTTP Başlık Puanı",
   sslyze: "SSLyze — TLS/SSL & Sertifika Analizi",
+  nmap: "Nmap — Portlar, Sürümler & Eski Protokoller (-T4)",
+};
+
+const ENGINE_STATUS_TR: Record<EngineResult["status"], string> = {
+  completed: "Tamamlandı",
+  partial: "Kısmi",
+  failed: "Başarısız",
+  timed_out: "Zaman Aşımı",
 };
 
 const SEVERITY_LABELS: Severity[] = [
@@ -374,6 +382,8 @@ export default function App() {
 
   const [address, setAddress] = useState("");
   const [domain, setDomain] = useState<DomainChallenge | null>(null);
+  const [selectedEngines, setSelectedEngines] = useState<string[]>(ALL_ENGINE_KEYS);
+  const [liveFailedEngines, setLiveFailedEngines] = useState<Record<string, boolean>>({});
   const [scan, setScan] = useState<ScanJob | null>(null);
   const [report, setReport] = useState<ScanReport | null>(null);
   const [scanHistory, setScanHistory] = useState<ScanHistoryEntry[]>([]);
@@ -415,7 +425,14 @@ export default function App() {
     setDomain(null);
     setScan(null);
     setReport(null);
+    setLiveFailedEngines({});
     setError("");
+  }
+
+  function toggleEngine(key: string) {
+    setSelectedEngines((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    );
   }
 
   useEffect(() => {
@@ -435,6 +452,11 @@ export default function App() {
           signal: controller.signal,
         });
         setScan(updatedScan);
+        const failMatch = updatedScan.message.match(/\[FAIL:([a-z_]+)\]/i);
+        if (failMatch?.[1]) {
+          const failedKey = failMatch[1].toLowerCase();
+          setLiveFailedEngines((prev) => ({ ...prev, [failedKey]: true }));
+        }
         setError("");
       } catch (reason) {
         if (!controller.signal.aborted) {
@@ -494,6 +516,7 @@ export default function App() {
     setDomain(null);
     setScan(null);
     setReport(null);
+    setLiveFailedEngines({});
     setAuthorizationConfirmed(false);
 
     try {
@@ -533,9 +556,10 @@ export default function App() {
   }
 
   async function startScan() {
-    if (!domain || !authorizationConfirmed) return;
+    if (!domain || !authorizationConfirmed || selectedEngines.length === 0) return;
     setError("");
     setBusy(true);
+    setLiveFailedEngines({});
 
     try {
       const ownerKey = sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`);
@@ -548,6 +572,7 @@ export default function App() {
         body: JSON.stringify({
           domain_id: domain.id,
           authorization_confirmed: true,
+          selected_engines: selectedEngines,
         }),
       });
       setReport(null);
@@ -587,7 +612,7 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${report.scan_id.slice(0, 8)}-${toolName}-raw.json`;
+      link.download = `bersez-${report.scan_id.slice(0, 8)}-${toolName}-raw.json`;
       document.body.append(link);
       link.click();
       link.remove();
@@ -648,7 +673,7 @@ export default function App() {
       await html2pdf()
         .set({
           margin: [10, 10, 12, 10],
-          filename: `scannerv3-rapor-${report.scan_id.slice(0, 8)}.pdf`,
+          filename: `bersez-rapor-${report.scan_id.slice(0, 8)}.pdf`,
           image: { type: "jpeg", quality: 0.98 },
           html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" },
           jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
@@ -677,7 +702,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `scannerv3-rapor-${report.scan_id.slice(0, 8)}.txt`;
+    link.download = `bersez-rapor-${report.scan_id.slice(0, 8)}.txt`;
     document.body.append(link);
     link.click();
     link.remove();
@@ -705,6 +730,7 @@ export default function App() {
     setDomain(null);
     setScan(null);
     setReport(null);
+    setLiveFailedEngines({});
     setAuthorizationConfirmed(false);
     setError("");
   }
@@ -784,6 +810,9 @@ export default function App() {
     : [];
 
   const isScanning = Boolean(scan && ["queued", "running"].includes(scan.status));
+  const activePipeline = ENGINE_PIPELINE.filter((item) =>
+    selectedEngines.includes(item.key),
+  );
 
   return (
     <main className="canvas">
@@ -798,14 +827,13 @@ export default function App() {
             <span className="brand-glyph">
               <ShieldMark />
             </span>
-            <span className="brand-name">ScannerV3</span>
-            <span className="brand-ver">v3.0</span>
+            <span className="brand-name">BERSEZ</span>
           </button>
 
           <div className="nav-meta">
             <span className="signal-tag">
               <span className="signal-dot" />
-              <span>11 Motor Hazır</span>
+              <span>{selectedEngines.length} Motor Seçili</span>
             </span>
             <button className="whisper-btn" onClick={handleLogout} type="button">
               Oturumu Kilitle
@@ -817,25 +845,11 @@ export default function App() {
       <div className="stage" style={{ position: "relative", zIndex: 2 }}>
         {/* Hero + Tek Parça Komuta Barı */}
         <section className={report ? "hero hero-compact" : "hero"}>
-          {!report && (
-            <div className="hero-eyebrow">
-              <span className="eyebrow-dot" />
-              <span>OWASP Top 10 · ISO/IEC 27005 · Gemini AI</span>
-            </div>
-          )}
-
           <h1 className="display-title">
             Uygulamanızın güvenliğini
             <br />
             <span>tek satırda denetleyin.</span>
           </h1>
-
-          {!report && (
-            <p className="display-sub">
-              10 bağımsız güvenlik motoru ve aktif OWASP denetimlerini tek hat üzerinde çalıştırın;
-              zafiyetleri, risk puanını, ham çıktıları ve çözüm kodlarını saniyeler içinde alın.
-            </p>
-          )}
 
           <form className="raycast-bar" onSubmit={handlePrepareTarget}>
             <div className="raycast-halo" aria-hidden="true" />
@@ -904,22 +918,21 @@ export default function App() {
             <article className="spot-card spot-wide">
               <div className="spot-content">
                 <span className="kicker">01 · ORKESTRASYON</span>
-                <h3>10 Motor + Aktif OWASP Denetim Hattı</h3>
+                <h3>Seçilebilir Güvenlik Motoru Hattı</h3>
                 <p>
-                  Nmap port ve eski protokol analizinden OWASP ZAP aktif taramasına, Nuclei CVE
-                  şablonlarından zarararsız XSS/HTML/SQLi/dosya yükleme kontrollerine kadar tüm
-                  katmanlar çalışır.
+                  İhtiyacınıza göre yalnızca istediğiniz motorları seçin; her araç kendi
+                  izolasyonunda çalışır ve hata veya zaman aşımında sıradaki motora geçilir.
                 </p>
                 <div className="mini-pipeline" aria-hidden="true">
-                  <span>Nmap</span>
-                  <span>→</span>
                   <span>ZAP</span>
                   <span>→</span>
                   <span>Nuclei</span>
                   <span>→</span>
                   <span>Aktif Web</span>
                   <span>→</span>
-                  <span className="accent">Gemini AI</span>
+                  <span>Nmap</span>
+                  <span>→</span>
+                  <span className="accent">BERSEZ Rapor</span>
                 </div>
               </div>
             </article>
@@ -944,9 +957,9 @@ export default function App() {
             <article className="spot-card">
               <div className="spot-content">
                 <span className="kicker">03 · HAM ÇIKTI ARŞİVİ</span>
-                <h3>Tek Tuşla Tüm Motorlar &amp; PDF</h3>
+                <h3>Tek Tuşla Seçili Motorlar &amp; PDF</h3>
                 <p>
-                  Her motorun ham çıktısını ayrı ayrı veya tümünü motor klasörleriyle tek arşiv
+                  Yalnızca çalıştırdığınız motorların ham çıktılarını ayrı ayrı veya tek arşiv
                   dosyasında indirin.
                 </p>
                 <code className="mini-code" aria-hidden="true">
@@ -957,15 +970,97 @@ export default function App() {
           </section>
         )}
 
-        {/* Adım 2: İnce Onay Şeridi */}
+        {/* Adım 2: Motor Seçimi & Yetki Onayı */}
         {domain && !scan && (
           <section className="glass-sheet verify-sheet" aria-live="polite">
             <div className="sheet-top">
               <div>
-                <span className="kicker">HEDEF HAZIR · SSRF &amp; KARA LİSTE TEMİZ</span>
+                <span className="kicker">HEDEF HAZIR · MOTORLARI SEÇİN</span>
                 <h2 className="sheet-domain">{domain.hostname}</h2>
               </div>
-              <span className="status-chip chip-ok">Taramaya Hazır</span>
+              <span className="status-chip chip-ok">
+                {selectedEngines.length} / {ENGINE_PIPELINE.length} Motor
+              </span>
+            </div>
+
+            <div style={{ margin: "18px 0" }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 10,
+                  gap: 12,
+                  flexWrap: "wrap",
+                }}
+              >
+                <span className="kicker" style={{ margin: 0 }}>
+                  ÇALIŞTIRILACAK TARAYICILAR
+                </span>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    className="whisper-btn whisper-sm"
+                    onClick={() => setSelectedEngines(ALL_ENGINE_KEYS)}
+                    type="button"
+                  >
+                    Tümünü Seç
+                  </button>
+                  <button
+                    className="whisper-btn whisper-sm"
+                    onClick={() => setSelectedEngines([])}
+                    type="button"
+                  >
+                    Temizle
+                  </button>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
+                  gap: 8,
+                }}
+              >
+                {ENGINE_PIPELINE.map((eng) => {
+                  const active = selectedEngines.includes(eng.key);
+                  return (
+                    <button
+                      key={eng.key}
+                      onClick={() => toggleEngine(eng.key)}
+                      type="button"
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        border: active
+                          ? "1px solid rgba(56, 189, 248, 0.7)"
+                          : "1px solid rgba(255, 255, 255, 0.1)",
+                        background: active
+                          ? "rgba(56, 189, 248, 0.14)"
+                          : "rgba(255, 255, 255, 0.03)",
+                        color: active ? "#f8fafc" : "#94a3b8",
+                        cursor: "pointer",
+                        fontSize: 13,
+                        textAlign: "left",
+                      }}
+                    >
+                      <span>
+                        <strong>{eng.label}</strong>{" "}
+                        <small style={{ opacity: 0.7 }}>{eng.tag}</small>
+                      </span>
+                      <span>{active ? "✓" : ""}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {selectedEngines.length === 0 && (
+                <p className="alert-line" style={{ marginTop: 10 }}>
+                  En az bir tarama motoru seçmelisiniz.
+                </p>
+              )}
             </div>
 
             <label className="switch-row">
@@ -987,7 +1082,7 @@ export default function App() {
             <div className="sheet-actions">
               <button
                 className="beam-btn"
-                disabled={busy || !authorizationConfirmed}
+                disabled={busy || !authorizationConfirmed || selectedEngines.length === 0}
                 onClick={() => void startScan()}
                 type="button"
               >
@@ -1032,7 +1127,7 @@ export default function App() {
                 <div className="live-log">
                   <span className="log-prefix">LOG</span>
                   <span className={scan.status === "failed" ? "text-err" : ""}>
-                    {scan.message}
+                    {scan.message.replace(/\[FAIL:[a-z_]+\]\s*/i, "")}
                   </span>
                 </div>
 
@@ -1053,27 +1148,45 @@ export default function App() {
               <div className="telemetry-right">
                 <span className="kicker">MOTOR YÜRÜTME MATRİSİ</span>
                 <div className="matrix-list">
-                  {ENGINE_PIPELINE.map((item) => {
-                    const failedEngine = report?.engines?.find(
-                      (e) =>
-                        e.tool_name === item.key &&
-                        ["failed", "timed_out"].includes(e.status),
+                  {activePipeline.map((item, idx) => {
+                    const total = activePipeline.length || 1;
+                    const startThreshold = 20 + Math.floor((idx / total) * 72);
+                    const endThreshold = 20 + Math.floor(((idx + 1) / total) * 72);
+
+                    const reportEngine = report?.engines?.find(
+                      (e) => e.tool_name === item.key,
                     );
                     const isFailed =
-                      Boolean(failedEngine) ||
+                      Boolean(
+                        reportEngine &&
+                          ["failed", "timed_out"].includes(reportEngine.status),
+                      ) ||
+                      Boolean(liveFailedEngines[item.key]) ||
                       (scan.status === "failed" &&
-                        scan.progress >= item.threshold - 9 &&
-                        scan.progress <= item.threshold);
+                        scan.progress >= startThreshold &&
+                        scan.progress < endThreshold);
+
                     const done =
                       !isFailed &&
-                      (scan.progress > item.threshold || scan.status === "completed");
+                      (reportEngine?.status === "completed" ||
+                        scan.progress >= endThreshold ||
+                        scan.status === "completed");
+
                     const active =
                       !isFailed &&
                       !done &&
                       scan.status === "running" &&
-                      scan.progress >= item.threshold - 9 &&
-                      scan.progress <= item.threshold;
-                    const st = isFailed ? "failed" : done ? "done" : active ? "active" : "wait";
+                      scan.progress >= startThreshold &&
+                      scan.progress < endThreshold;
+
+                    const st = isFailed
+                      ? "failed"
+                      : done
+                        ? "done"
+                        : active
+                          ? "active"
+                          : "wait";
+
                     return (
                       <div className={`matrix-row state-${st}`} key={item.key}>
                         <div className="matrix-name">
@@ -1081,7 +1194,10 @@ export default function App() {
                           <strong>{item.label}</strong>
                           <small>{item.tag}</small>
                         </div>
-                        <span className="matrix-state">
+                        <span
+                          className="matrix-state"
+                          style={isFailed ? { color: "#fb7185" } : undefined}
+                        >
                           {isFailed
                             ? "Başarısız"
                             : done
@@ -1108,7 +1224,7 @@ export default function App() {
           >
             <div className="report-header">
               <div>
-                <span className="kicker">GÜVENLİK İSTİHBARAT RAPORU</span>
+                <span className="kicker">BERSEZ GÜVENLİK RAPORU</span>
                 <h2>{report.target_url}</h2>
                 <p className="report-sub-meta">
                   {new Date(report.checked_at).toLocaleString("tr-TR")}
@@ -1137,7 +1253,7 @@ export default function App() {
                   onClick={() => void downloadAllArtifactsArchive()}
                   type="button"
                 >
-                  {archiveBusy ? "Arşivleniyor…" : "Tüm Motorları İndir"}
+                  {archiveBusy ? "Arşivleniyor…" : "Seçili Motorları İndir"}
                 </button>
               </div>
             </div>
@@ -1146,7 +1262,7 @@ export default function App() {
               <div className="score-block">
                 <RadialScore score={report.security_score} />
                 <div>
-                  <span className="kicker">ISO 27005 RİSK</span>
+                  <span className="kicker">RİSK SEVİYESİ</span>
                   <strong className="risk-label">
                     {report.iso_27005_risk_level ?? "Değerlendirildi"}
                   </strong>
@@ -1418,13 +1534,13 @@ export default function App() {
                     const msg =
                       typeof engine.raw_summary.message === "string"
                         ? engine.raw_summary.message
-                        : `Durum: ${engine.status}`;
+                        : `Durum: ${ENGINE_STATUS_TR[engine.status]}`;
                     return (
                       <div className="infra-card pdf-keep-together" key={engine.tool_name}>
                         <div className="infra-top">
                           <strong>{ENGINE_TITLES[engine.tool_name] ?? engine.tool_name}</strong>
                           <span className={`eng-pill eng-${engine.status}`}>
-                            {engine.status}
+                            {ENGINE_STATUS_TR[engine.status]}
                           </span>
                         </div>
                         <p>{msg}</p>
