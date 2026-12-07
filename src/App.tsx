@@ -666,8 +666,9 @@ export default function App() {
     setPdfMode(true);
     setError("");
 
-    await new Promise((resolve) => window.setTimeout(resolve, 260));
     reportElement.classList.add("pdf-export");
+    await new Promise((resolve) => window.setTimeout(resolve, 350));
+
     try {
       const { default: html2pdf } = await import("html2pdf.js");
       await html2pdf()
@@ -679,12 +680,11 @@ export default function App() {
             scale: 2,
             useCORS: true,
             backgroundColor: "#ffffff",
-            width: 700,
-            windowWidth: 740,
+            scrollY: 0,
           },
           jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
           pagebreak: {
-            mode: ["avoid-all", "css", "legacy"],
+            mode: ["css", "legacy"],
             before: [".pdf-break"],
             avoid: [
               ".pdf-keep-together",

@@ -16,6 +16,27 @@ GEMINI_REQUEST_TIMEOUT_SECONDS = 90
 GEMINI_MAX_REQUEST_BYTES = 1_000_000
 GEMINI_MAX_RESPONSE_BYTES = 1_500_000
 
+_TOOL_NAME_ALIASES: dict[str, str] = {
+    "owasp zap": "zap",
+    "owasp_zap": "zap",
+    "zaproxy": "zap",
+    "ffuf": "fuzz",
+    "fuzzer": "fuzz",
+    "aktif web": "active_web",
+    "active web": "active_web",
+    "active-web": "active_web",
+    "mozilla observatory": "observatory",
+    "http observatory": "observatory",
+    "ssl": "sslyze",
+    "tls": "sslyze",
+    "shodan internetdb": "shodan",
+    "cmseek": "cmseek",
+    "nmap": "nmap",
+    "nikto": "nikto",
+    "nuclei": "nuclei",
+    "wapiti": "wapiti",
+}
+
 _SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b(password|passphrase|secret|token|api[-_ ]?key)\b(\s*[:=]\s*)[^\s,;]+"
 )
@@ -269,6 +290,8 @@ def _prompt(summary_json: str, target_url: str | None = None) -> str:
         "Correlate findings across tools to eliminate obvious false positives and duplicates, "
         "and never invent findings or claim a check succeeded unless the input supports it. "
         "Write all user-facing report text in clear, professional Turkish. "
+        "For each finding, set source_tool to the exact tool_name string from INPUT_JSON "
+        '(for example "fuzz", never "ffuf"). '
         "Use location_hints to identify the affected endpoint, parameter, port, or component. "
         "Never invent a location; explicitly state when scanner evidence does not identify it. "
         "Add finding_locations_summary grouped by the evidenced endpoints/components. "
@@ -417,6 +440,20 @@ def analyze_engine_results(
         ) from exc
 
     allowed_tools = {engine.tool_name for engine in engine_results}
+    only_tool = next(iter(allowed_tools)) if len(allowed_tools) == 1 else None
+    for finding in result.findings:
+        raw_tool = finding.source_tool.strip()
+        lowered = raw_tool.lower()
+        if raw_tool in allowed_tools:
+            continue
+        mapped = _TOOL_NAME_ALIASES.get(lowered)
+        if mapped and mapped in allowed_tools:
+            finding.source_tool = mapped
+        elif lowered in allowed_tools:
+            finding.source_tool = lowered
+        elif only_tool is not None:
+            finding.source_tool = only_tool
+
     if any(finding.source_tool not in allowed_tools for finding in result.findings):
         raise GeminiAnalysisError(
             "Gemini yanıtında tarama raporunda bulunmayan bir motor adı vardı; "

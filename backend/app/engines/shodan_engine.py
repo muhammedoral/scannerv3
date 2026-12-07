@@ -11,7 +11,7 @@ from app.engines.base import EngineFinding, EngineResult, EngineStatus
 from app.target_policy import LAB_TARGET_URL, validate_allowed_target_url
 
 SHODAN_API_BASE_URL = "https://internetdb.shodan.io"
-SHODAN_REQUEST_TIMEOUT_SECONDS = 15
+SHODAN_REQUEST_TIMEOUT_SECONDS = 20
 SHODAN_MAX_RESPONSE_BYTES = 1_000_000
 SHODAN_MAX_FINDINGS = 500
 
@@ -40,7 +40,7 @@ def _skipped(message: str, **summary: object) -> EngineResult:
     )
 
 
-class _NoRedirectHandler(HTTPRedirectHandler):
+class _SameHostRedirectHandler(HTTPRedirectHandler):
     def redirect_request(
         self,
         req: Request,
@@ -49,16 +49,25 @@ class _NoRedirectHandler(HTTPRedirectHandler):
         msg: str,
         headers: object,
         newurl: str,
-    ) -> None:
-        return None
+    ) -> Request | None:
+        parsed = urlsplit(newurl)
+        if parsed.scheme != "https" or parsed.hostname != "internetdb.shodan.io":
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _request_internetdb(
     ip_address: ipaddress.IPv4Address | ipaddress.IPv6Address,
 ) -> dict[str, object]:
     url = f"{SHODAN_API_BASE_URL}/{quote(ip_address.compressed, safe='')}"
-    request = Request(url, headers={"Accept": "application/json"})
-    opener = build_opener(_NoRedirectHandler())
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "BERSEZ-Security-Scanner/1.0",
+        },
+    )
+    opener = build_opener(_SameHostRedirectHandler())
     with opener.open(request, timeout=SHODAN_REQUEST_TIMEOUT_SECONDS) as response:
         body = response.read(SHODAN_MAX_RESPONSE_BYTES + 1)
     if len(body) > SHODAN_MAX_RESPONSE_BYTES:
@@ -125,6 +134,7 @@ def run_shodan_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             "failed",
             f"Shodan InternetDB HTTP {exc.code} hatası döndürdü.",
             ip=ip_address.compressed,
+            http_status=exc.code,
         )
     except (URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError) as exc:
         return _failure(

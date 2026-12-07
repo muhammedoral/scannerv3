@@ -12,8 +12,8 @@ ARG TARGETARCH
 WORKDIR /app
 
 RUN addgroup --system app && adduser --system --ingroup app app \
-    && mkdir -p /home/app \
-    && chown app:app /home/app
+    && mkdir -p /home/app /app/logs \
+    && chown -R app:app /home/app /app/logs
 
 ENV HOME=/home/app
 
@@ -51,6 +51,7 @@ RUN set -eu; \
             install -m 0755 /tmp/nuclei-bin/nuclei /usr/local/bin/nuclei; \
             curl -fsSL "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/v${templates_version}.tar.gz" -o /tmp/nuclei-templates.tar.gz; \
             tar -xzf /tmp/nuclei-templates.tar.gz --strip-components=1 -C /opt/nuclei-templates; \
+            chown -R app:app /opt/nuclei-templates; \
             rm -rf /tmp/nuclei-bin "$nuclei_archive" /tmp/nuclei-templates.tar.gz; \
         fi; \
         if [ "$INSTALL_FFUF" = "true" ]; then \
@@ -89,7 +90,6 @@ RUN set -eu; \
 
 COPY app ./app
 COPY tests ./tests
-RUN if [ -d /opt/nuclei-templates ]; then chown -R app:app /opt/nuclei-templates; fi
 
 USER app
 

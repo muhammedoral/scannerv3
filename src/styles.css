@@ -1822,11 +1822,12 @@ input {
 }
 /* PDF dışa aktarımda grafik ve kart taşmalarını engelle */
 /* PDF dışa aktarımda tam A4 genişliği, grafik ve sayfa kesilme düzeltmesi */
+/* PDF dışa aktarımda tam A4 genişliği, grafik ve sayfa kesilme düzeltmesi */
 .pdf-export {
-  width: 700px !important;
-  max-width: 700px !important;
-  margin: 0 auto !important;
-  padding: 16px !important;
+  width: 100% !important;
+  max-width: 718px !important;
+  margin: 0 !important;
+  padding: 8px 10px !important;
   border-radius: 0 !important;
   backdrop-filter: none !important;
   box-shadow: none !important;
@@ -1834,14 +1835,18 @@ input {
   color: #0f172a !important;
 }
 
+.pdf-export .tab-pane {
+  margin-top: 12px !important;
+}
+
 .pdf-export .report-header {
   display: block !important;
-  margin-bottom: 14px !important;
+  margin-bottom: 12px !important;
 }
 
 .pdf-export .report-hero-strip {
   display: block !important;
-  margin-top: 14px !important;
+  margin-top: 12px !important;
 }
 
 .pdf-export .score-block {
@@ -1877,7 +1882,7 @@ input {
   display: block !important;
   width: 100% !important;
   max-width: 100% !important;
-  margin-bottom: 12px !important;
+  margin: 0 0 12px 0 !important;
   padding: 12px 14px !important;
   overflow: visible !important;
   break-inside: avoid !important;
@@ -1889,7 +1894,7 @@ input {
 .pdf-export .recharts-wrapper,
 .pdf-export .recharts-responsive-container {
   max-width: 100% !important;
-  max-height: 240px !important;
+  max-height: 230px !important;
   margin: 0 auto !important;
 }
 
