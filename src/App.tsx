@@ -7,6 +7,8 @@ import {
 } from "react";
 import { ObsidianBubbleWave } from "./components/ObsidianBubbleWave";
 
+import { exportBersezReportPdf } from "./pdfReport";
+
 const ReportCharts = lazy(() => import("./ReportCharts"));
 
 type Severity = "critical" | "high" | "medium" | "low" | "info" | "unknown";
@@ -659,52 +661,17 @@ export default function App() {
   }
 
   async function downloadReportPdf() {
-    const reportElement = document.getElementById("scan-report-content");
-    if (!report || !reportElement) return;
+    if (!report) return;
 
     setPdfBusy(true);
-    setPdfMode(true);
+    setPdfMode(false);
     setError("");
 
-    reportElement.classList.add("pdf-export");
-    await new Promise((resolve) => window.setTimeout(resolve, 350));
-
     try {
-      const { default: html2pdf } = await import("html2pdf.js");
-      await html2pdf()
-        .set({
-          margin: [10, 10, 10, 10],
-          filename: `bersez-rapor-${report.scan_id.slice(0, 8)}.pdf`,
-          image: { type: "jpeg", quality: 0.98 },
-          html2canvas: {
-            scale: 2,
-            useCORS: true,
-            backgroundColor: "#ffffff",
-            scrollY: 0,
-          },
-          jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-          pagebreak: {
-            mode: ["css", "legacy"],
-            before: [".pdf-break"],
-            avoid: [
-              ".pdf-keep-together",
-              ".report-header",
-              ".report-hero-strip",
-              ".summary-glass",
-              ".chart-card",
-              ".history-panel",
-              ".finding-row",
-              ".infra-card",
-            ],
-          },
-        })
-        .from(reportElement)
-        .save();
+      await exportBersezReportPdf(report);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "PDF oluşturulamadı.");
     } finally {
-      reportElement.classList.remove("pdf-export");
-      setPdfMode(false);
       setPdfBusy(false);
     }
   }
