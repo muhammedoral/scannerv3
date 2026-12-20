@@ -165,7 +165,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="BERSEZ API", version="1.3.1", lifespan=lifespan)
+app = FastAPI(title="BERSEZ API", version="1.3.2", lifespan=lifespan)
 
 _allowed_origins = [
     origin.strip()
@@ -482,14 +482,12 @@ def create_scan(
             detail="Tarama için hedef üzerinde yetkiniz olduğunu onaylamalısınız.",
         )
 
-    notify_email: str | None = None
-    if request.notify_email and request.notify_email.strip():
-        notify_email = normalize_email(request.notify_email)
-        if notify_email is None:
-            raise HTTPException(
-                status_code=400,
-                detail="Geçerli bir bildirim e-posta adresi girin.",
-            )
+    notify_email = normalize_email(request.notify_email)
+    if notify_email is None:
+        raise HTTPException(
+            status_code=400,
+            detail="PDF rapor ve ham verilerin gönderilebilmesi için geçerli bir e-posta adresi girmelisiniz.",
+        )
 
     domain = db.get(Domain, request.domain_id)
     if domain is None:
@@ -570,7 +568,7 @@ def create_scan(
         outcome="allowed",
         hostname=domain.hostname,
         scan_id=scan.id,
-        detail=f"Tarama başlatıldı ({target_url}) — motorlar: {selected_label}.",
+        detail=f"Tarama başlatıldı ({target_url}) — motorlar: {selected_label}, alıcı: {notify_email}.",
         jsonl_path=AUDIT_JSONL_PATH,
     )
     db.commit()

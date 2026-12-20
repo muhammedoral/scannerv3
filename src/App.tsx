@@ -466,6 +466,7 @@ export default function App() {
             scan: existingScan,
             domain: targetDomain,
             engines: selectedEngines,
+            notifyEmail: notifyEmail.trim(),
           }),
         );
         return true;
@@ -485,12 +486,16 @@ export default function App() {
         scan: ScanJob;
         domain: DomainChallenge;
         engines?: string[];
+        notifyEmail?: string;
       };
       if (saved?.scan?.id && saved?.domain?.hostname) {
         setDomain(saved.domain);
         setAddress(saved.domain.hostname);
         if (Array.isArray(saved.engines) && saved.engines.length > 0) {
           setSelectedEngines(saved.engines);
+        }
+        if (typeof saved.notifyEmail === "string") {
+          setNotifyEmail(saved.notifyEmail);
         }
         setScan(saved.scan);
       }
@@ -522,7 +527,12 @@ export default function App() {
         } else if (domain) {
           sessionStorage.setItem(
             ACTIVE_SCAN_STORAGE_KEY,
-            JSON.stringify({ scan: updatedScan, domain, engines: selectedEngines }),
+            JSON.stringify({
+              scan: updatedScan,
+              domain,
+              engines: selectedEngines,
+              notifyEmail: notifyEmail.trim(),
+            }),
           );
         }
 
@@ -646,8 +656,8 @@ export default function App() {
     if (!domain || !authorizationConfirmed || selectedEngines.length === 0) return;
 
     const trimmedEmail = notifyEmail.trim();
-    if (trimmedEmail && !isValidEmailInput(trimmedEmail)) {
-      setError("Lütfen geçerli bir e-posta adresi girin veya alanı boş bırakın.");
+    if (!trimmedEmail || !isValidEmailInput(trimmedEmail)) {
+      setError("PDF rapor ve ham verilerin iletilebilmesi için geçerli bir e-posta adresi girmelisiniz.");
       return;
     }
 
@@ -667,14 +677,19 @@ export default function App() {
           domain_id: domain.id,
           authorization_confirmed: true,
           selected_engines: selectedEngines,
-          notify_email: trimmedEmail || null,
+          notify_email: trimmedEmail,
         }),
       });
       setReport(null);
       setScan(createdScan);
       sessionStorage.setItem(
         ACTIVE_SCAN_STORAGE_KEY,
-        JSON.stringify({ scan: createdScan, domain, engines: selectedEngines }),
+        JSON.stringify({
+          scan: createdScan,
+          domain,
+          engines: selectedEngines,
+          notifyEmail: trimmedEmail,
+        }),
       );
     } catch (reason) {
       const err = reason as Error & { status?: number };
@@ -929,6 +944,7 @@ export default function App() {
   const activePipeline = ENGINE_PIPELINE.filter((item) =>
     selectedEngines.includes(item.key),
   );
+  const emailValid = isValidEmailInput(notifyEmail.trim());
 
   return (
     <main className="canvas">
@@ -1072,21 +1088,21 @@ export default function App() {
 
             <article className="spot-card">
               <div className="spot-content">
-                <span className="kicker">03 · HAM ÇIKTI ARŞİVİ</span>
-                <h3>Tek Tuşla Seçili Motorlar &amp; PDF</h3>
+                <span className="kicker">03 · OTOMATİK TESLİMAT</span>
+                <h3>PDF Rapor &amp; Ham Veri Arşivi E-postanızda</h3>
                 <p>
-                  Yalnızca çalıştırdığınız motorların ham çıktılarını ayrı ayrı veya tek arşiv
-                  dosyasında indirin.
+                  Tarama bittiğinde PDF güvenlik raporu ve çalışan tüm motorların ham çıktıları
+                  doğrudan girdiğiniz e-posta adresine gönderilir.
                 </p>
                 <code className="mini-code" aria-hidden="true">
-                  bersez-motor-arsivi.zip
+                  rapor.pdf + ham-veriler.zip
                 </code>
               </div>
             </article>
           </section>
         )}
 
-        {/* Adım 2: Motor Seçimi, Bildirim E-postası & Yetki Onayı */}
+        {/* Adım 2: Motor Seçimi, Zorunlu E-posta & Yetki Onayı */}
         {domain && !scan && (
           <section className="glass-sheet verify-sheet" aria-live="polite">
             <div className="sheet-top">
@@ -1185,7 +1201,7 @@ export default function App() {
                 htmlFor="notify-email-input"
                 style={{ display: "block", marginBottom: 8 }}
               >
-                SONUÇ BİLDİRİM E-POSTASI (İSTEĞE BAĞLI)
+                RAPORUN GÖNDERİLECEĞİ E-POSTA ADRESİNİZ (ZORUNLU)
               </label>
               <input
                 autoComplete="email"
@@ -1195,13 +1211,19 @@ export default function App() {
                   setNotifyEmail(e.target.value);
                   if (error) setError("");
                 }}
-                placeholder="Raporun gönderileceği e-posta adresi (ör. adiniz@domain.com)"
+                placeholder="ör. adiniz@domain.com"
+                required
                 style={{
                   width: "100%",
                   boxSizing: "border-box",
                   padding: "11px 14px",
                   borderRadius: 10,
-                  border: "1px solid rgba(255, 255, 255, 0.14)",
+                  border:
+                    notifyEmail.trim() && !emailValid
+                      ? "1px solid rgba(244, 63, 94, 0.75)"
+                      : emailValid
+                        ? "1px solid rgba(16, 185, 129, 0.65)"
+                        : "1px solid rgba(255, 255, 255, 0.18)",
                   background: "rgba(15, 23, 42, 0.55)",
                   color: "#f8fafc",
                   fontSize: 14,
@@ -1211,7 +1233,7 @@ export default function App() {
                 value={notifyEmail}
               />
               <small style={{ display: "block", marginTop: 6, color: "#94a3b8", fontSize: 12 }}>
-                E-posta girerseniz tarama tamamlandığında, iptal edildiğinde veya hata oluştuğunda özet bildirim bu adrese gönderilir.
+                Tarama tamamlandığında (veya iptal/hata durumunda) PDF rapor ve ham motor verileri (ZIP) otomatik olarak bu adrese gönderilir.
               </small>
             </div>
 
@@ -1234,7 +1256,12 @@ export default function App() {
             <div className="sheet-actions">
               <button
                 className="beam-btn"
-                disabled={busy || !authorizationConfirmed || selectedEngines.length === 0}
+                disabled={
+                  busy ||
+                  !authorizationConfirmed ||
+                  selectedEngines.length === 0 ||
+                  !emailValid
+                }
                 onClick={() => void startScan()}
                 type="button"
               >
@@ -1286,6 +1313,7 @@ export default function App() {
                 <div className="telemetry-meta">
                   <code>{scan.target_url}</code>
                   <code>ID: {scan.id.slice(0, 12)}</code>
+                  {notifyEmail.trim() && <code>Rapor E-postası: {notifyEmail.trim()}</code>}
                 </div>
 
                 <div className="telemetry-reset" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
