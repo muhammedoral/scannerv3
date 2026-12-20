@@ -48,6 +48,7 @@ from app.target_policy import (
     validate_allowed_target_url,
 )
 from app.tasks import prepare_scan
+from app.worker import celery_app
 
 AUDIT_JSONL_PATH = Path("/app/logs/audit.jsonl")
 STALE_SCAN_MINUTES = 15
@@ -158,7 +159,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="BERSEZ API", version="1.2.0", lifespan=lifespan)
+app = FastAPI(title="BERSEZ API", version="1.2.1", lifespan=lifespan)
 
 _allowed_origins = [
     origin.strip()
@@ -385,6 +386,35 @@ def verify_domain(
 
 
 @app.get(
+    "/api/v1/domains/{domain_id}/active-scan",
+    response_model=ScanResponse | None,
+    dependencies=[Depends(require_admin_access)],
+)
+def get_active_domain_scan(
+    domain_id: str,
+    http_response: Response,
+    x_domain_key: str = Header(alias="X-Domain-Key"),
+    db: Session = Depends(get_db),
+) -> Scan | None:
+    http_response.headers["Cache-Control"] = "no-store"
+    domain = db.get(Domain, domain_id)
+    if domain is None:
+        raise HTTPException(status_code=404, detail="Alan adı kaydı bulunamadı.")
+
+    access = db.get(DomainAccess, domain.id)
+    if access is None or not owner_key_matches(x_domain_key, access.owner_key_hash):
+        raise HTTPException(status_code=403, detail="Bu alan adına erişim anahtarı geçersiz.")
+
+    _cleanup_stale_scans(db, domain.id)
+    return db.scalar(
+        select(Scan)
+        .where(Scan.domain_id == domain.id, Scan.status.in_(("queued", "running")))
+        .order_by(desc(Scan.created_at))
+        .limit(1)
+    )
+
+
+@app.get(
     "/api/v1/domains/{domain_id}/scans/history",
     dependencies=[Depends(require_admin_access)],
 )
@@ -460,7 +490,6 @@ def create_scan(
     if domain.verified_at is None:
         domain.verified_at = datetime.now(timezone.utc)
 
-    # Takılı kalmış eski aktif taramaları otomatik temizle
     _cleanup_stale_scans(db, domain.id)
 
     active_scan = db.scalar(
@@ -532,7 +561,7 @@ def create_scan(
     db.refresh(scan)
 
     try:
-        prepare_scan.delay(scan.id, selected_engines)
+        prepare_scan.apply_async(args=(scan.id, selected_engines), task_id=scan.id)
     except OperationalError as exc:
         scan.status = "failed"
         scan.message = "İş kuyruğuna erişilemedi; tarama başlatılamadı."
@@ -543,6 +572,44 @@ def create_scan(
             detail=f"{scan.message} İş kimliği: {scan.id}",
         ) from exc
 
+    return scan
+
+
+@app.post(
+    "/api/v1/scans/{scan_id}/cancel",
+    response_model=ScanResponse,
+)
+def cancel_scan(
+    scan_id: str,
+    http_request: Request,
+    http_response: Response,
+    x_domain_key: str = Header(alias="X-Domain-Key"),
+    admin_key: str = Depends(require_admin_access),
+    db: Session = Depends(get_db),
+) -> Scan:
+    http_response.headers["Cache-Control"] = "no-store"
+    scan = get_authorized_scan(scan_id, x_domain_key, db)
+    if scan.status in {"queued", "running"}:
+        scan.status = "failed"
+        scan.message = "Tarama kullanıcı tarafından iptal edildi."
+        scan.updated_at = datetime.now(timezone.utc)
+        record_audit_event(
+            db,
+            request=http_request,
+            actor_token=admin_key,
+            action="scan_cancelled",
+            outcome="allowed",
+            hostname=urlsplit(scan.target_url).hostname,
+            scan_id=scan.id,
+            detail="Aktif tarama kullanıcı tarafından iptal edildi.",
+            jsonl_path=AUDIT_JSONL_PATH,
+        )
+        db.commit()
+        db.refresh(scan)
+        try:
+            celery_app.control.revoke(scan.id, terminate=False)
+        except Exception:
+            pass
     return scan
 
 

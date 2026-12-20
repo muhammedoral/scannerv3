@@ -392,6 +392,7 @@ export default function App() {
   const [scanHistory, setScanHistory] = useState<ScanHistoryEntry[]>([]);
   const [authorizationConfirmed, setAuthorizationConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfMode, setPdfMode] = useState(false);
@@ -437,6 +438,36 @@ export default function App() {
     setSelectedEngines((prev) =>
       prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
     );
+  }
+
+  async function attachActiveScan(
+    targetDomain: DomainChallenge,
+    ownerKey: string,
+  ): Promise<boolean> {
+    try {
+      const existingScan = await request<ScanJob | null>(
+        `/api/v1/domains/${targetDomain.id}/active-scan`,
+        {
+          headers: { "X-Domain-Key": ownerKey },
+        },
+      );
+      if (existingScan && existingScan.id) {
+        setReport(null);
+        setScan(existingScan);
+        sessionStorage.setItem(
+          ACTIVE_SCAN_STORAGE_KEY,
+          JSON.stringify({
+            scan: existingScan,
+            domain: targetDomain,
+            engines: selectedEngines,
+          }),
+        );
+        return true;
+      }
+    } catch {
+      // Aktif tarama yoksa normal seçim ekranı açılır
+    }
+    return false;
   }
 
   useEffect(() => {
@@ -575,17 +606,25 @@ export default function App() {
           }),
         },
       );
+      const effectiveOwnerKey =
+        challenge.owner_key ?? sessionStorage.getItem(ownerStorageKey) ?? "";
       if (challenge.owner_key) {
         sessionStorage.setItem(ownerStorageKey, challenge.owner_key);
       }
-      setDomain({
+      const nextDomain: DomainChallenge = {
         id: challenge.id,
         hostname: challenge.hostname,
         verified: true,
         dns_record_name: challenge.dns_record_name,
         dns_record_value: challenge.dns_record_value,
         expires_at: challenge.expires_at,
-      });
+      };
+      setDomain(nextDomain);
+
+      // Tarayıcı kapatılıp açıldıysa devam eden taramayı otomatik yakala
+      if (effectiveOwnerKey) {
+        await attachActiveScan(nextDomain, effectiveOwnerKey);
+      }
     } catch (reason) {
       const err = reason as Error & { status?: number };
       if (err.status === 401) {
@@ -630,9 +669,44 @@ export default function App() {
         handleLogout();
         return;
       }
+      if (err.status === 409) {
+        const ownerKey = sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`);
+        if (ownerKey && (await attachActiveScan(domain, ownerKey))) {
+          setError("");
+          return;
+        }
+      }
       setError(err.message || "Tarama başlatılamadı.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function cancelActiveScan() {
+    if (!scan || !domain) return;
+    setCancelBusy(true);
+    setError("");
+    try {
+      const ownerKey = sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`);
+      if (ownerKey) {
+        await request<ScanJob>(`/api/v1/scans/${scan.id}/cancel`, {
+          method: "POST",
+          headers: { "X-Domain-Key": ownerKey },
+        });
+      }
+      sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
+      setScan(null);
+      setReport(null);
+      setLiveFailedEngines({});
+    } catch (reason) {
+      const err = reason as Error & { status?: number };
+      if (err.status === 401) {
+        handleLogout();
+        return;
+      }
+      setError(err.message || "Tarama iptal edilemedi.");
+    } finally {
+      setCancelBusy(false);
     }
   }
 
@@ -1164,13 +1238,24 @@ export default function App() {
                   <code>ID: {scan.id.slice(0, 12)}</code>
                 </div>
 
-                {["completed", "failed", "blocked"].includes(scan.status) && (
-                  <div className="telemetry-reset">
+                <div className="telemetry-reset" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  {isScanning && (
+                    <button
+                      className="whisper-btn"
+                      disabled={cancelBusy}
+                      onClick={() => void cancelActiveScan()}
+                      style={{ borderColor: "rgba(251, 113, 133, 0.45)", color: "#fda4af" }}
+                      type="button"
+                    >
+                      {cancelBusy ? "İptal Ediliyor…" : "Taramayı İptal Et"}
+                    </button>
+                  )}
+                  {["completed", "failed", "blocked"].includes(scan.status) && (
                     <button className="whisper-btn" onClick={resetAll} type="button">
                       Yeni Hedef Tara
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
 
               <div className="telemetry-right">

@@ -4,6 +4,8 @@ import subprocess
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
+from sqlalchemy.orm import Session
+
 from app.config import settings
 from app.database import SessionLocal
 from app.engines.active_web_engine import run_active_web_engine
@@ -50,6 +52,11 @@ _ENGINE_STAGES: tuple[tuple[str, str, int, str, Callable[[str], EngineResult]], 
 )
 
 VALID_ENGINE_KEYS = {stage[0] for stage in _ENGINE_STAGES}
+
+
+def _is_scan_cancelled(session: Session, scan: Scan) -> bool:
+    session.refresh(scan)
+    return scan.status != "running"
 
 
 def _execute_stage_safely(
@@ -174,6 +181,9 @@ def prepare_scan(
             if scan.domain.hostname != target_hostname:
                 raise TargetPolicyError("Tarama hedefi doğrulanmış alan adı ile eşleşmiyor.")
 
+            if _is_scan_cancelled(session, scan):
+                return
+
             scan.progress = 15
             scan.message = "Ön Kontrol — Hedef HTTP erişimi, TLS sertifikası ve güvenlik başlıkları inceleniyor."
             scan.updated_at = utc_now()
@@ -194,6 +204,10 @@ def prepare_scan(
             engine_results: list[EngineResult] = []
 
             for idx, (engine_key, label, timeout_sec, desc, run_engine) in enumerate(active_stages):
+                if _is_scan_cancelled(session, scan):
+                    logger.info("Scan %s cancelled before stage %s; stopping.", scan_id, engine_key)
+                    return
+
                 stage_progress = 20 + int((idx / total_stages) * 72)
                 scan.progress = stage_progress
                 scan.message = f"Aşama {idx + 1}/{total_stages} — {label}: {desc}"
@@ -209,6 +223,10 @@ def prepare_scan(
                 )
                 engine_results.append(engine_result)
 
+                if _is_scan_cancelled(session, scan):
+                    logger.info("Scan %s cancelled during stage %s; stopping.", scan_id, engine_key)
+                    return
+
                 next_progress = 20 + int(((idx + 1) / total_stages) * 72)
                 if engine_result.status in {"failed", "timed_out"}:
                     scan.progress = next_progress
@@ -218,6 +236,9 @@ def prepare_scan(
                     )
                     scan.updated_at = utc_now()
                     session.commit()
+
+            if _is_scan_cancelled(session, scan):
+                return
 
             scan.progress = 96
             scan.message = (
@@ -243,6 +264,9 @@ def prepare_scan(
                     exc,
                 )
                 analysis_payload = _build_deduped_fallback(engine_results, allowed_target, str(exc))
+
+            if _is_scan_cancelled(session, scan):
+                return
 
             serialized_engines = [
                 engine_result.model_dump(mode="json")
@@ -282,8 +306,9 @@ def prepare_scan(
             scan = session.get(Scan, scan_id)
             if scan is None:
                 raise
-            scan.status = "failed"
-            scan.progress = 0
-            scan.message = "Tarama beklenmeyen bir hata nedeniyle tamamlanamadı. Ayrıntılar sunucu günlüklerine yazıldı."
-            scan.updated_at = utc_now()
-            session.commit()
+            if scan.status == "running":
+                scan.status = "failed"
+                scan.progress = 0
+                scan.message = "Tarama beklenmeyen bir hata nedeniyle tamamlanamadı. Ayrıntılar sunucu günlüklerine yazıldı."
+                scan.updated_at = utc_now()
+                session.commit()
