@@ -87,7 +87,7 @@ def _pdf_escape(text: str) -> str:
 
 
 def _build_pure_python_pdf(lines: Sequence[tuple[str, bool]]) -> bytes:
-    """Hiç harici kütüphane olmadan geçerli çok sayfalı PDF 1.4 üretir."""
+    """Harici kütüphane olmadan geçerli çok sayfalı PDF 1.4 üretir."""
     page_width = 595
     page_height = 842
     margin_x = 45
@@ -123,9 +123,8 @@ def _build_pure_python_pdf(lines: Sequence[tuple[str, bool]]) -> bytes:
         pages.append(current_ops)
 
     objects: list[bytes] = []
-    # 1: Catalog, 2: Pages, 3: Font Regular, 4: Font Bold
     objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
-    objects.append(b"")  # Placeholder for Pages
+    objects.append(b"")
     objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
     objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>")
 
@@ -228,9 +227,23 @@ def _build_fpdf_turkish_pdf(
         pdf.set_fill_color(15, 23, 42)
         pdf.set_text_color(255, 255, 255)
         pdf.set_font(family, "B", 14)
-        pdf.cell(0, 10, clean("BERSEZ GUVENLIK DENETIM RAPORU" if use_ascii else "BERSEZ GÜVENLİK DENETİM RAPORU"), new_x="LMARGIN", new_y="NEXT", fill=True)
+        pdf.cell(
+            0,
+            10,
+            clean("BERSEZ GUVENLIK DENETIM RAPORU" if use_ascii else "BERSEZ GÜVENLİK DENETİM RAPORU"),
+            new_x="LMARGIN",
+            new_y="NEXT",
+            fill=True,
+        )
         pdf.set_font(family, "", 10)
-        pdf.cell(0, 7, clean(f"Hedef: {target_url}  |  ID: {scan_id[:12]}  |  {now_str}"), new_x="LMARGIN", new_y="NEXT", fill=True)
+        pdf.cell(
+            0,
+            7,
+            clean(f"Hedef: {target_url}  |  ID: {scan_id[:12]}  |  {now_str}"),
+            new_x="LMARGIN",
+            new_y="NEXT",
+            fill=True,
+        )
         pdf.ln(4)
 
         pdf.set_text_color(15, 23, 42)
@@ -238,7 +251,10 @@ def _build_fpdf_turkish_pdf(
         pdf.cell(
             0,
             8,
-            clean(f"Durum: {status_label} (%{progress})  |  Skor: {score_str}  |  ISO 27005 Risk: {risk_str}  |  Bulgu: {len(findings)}"),
+            clean(
+                f"Durum: {status_label} (%{progress})  |  Skor: {score_str}  |  "
+                f"ISO 27005 Risk: {risk_str}  |  Bulgu: {len(findings)}"
+            ),
             new_x="LMARGIN",
             new_y="NEXT",
         )
@@ -254,7 +270,13 @@ def _build_fpdf_turkish_pdf(
             pdf.ln(3)
 
         pdf.set_font(family, "B", 11)
-        pdf.cell(0, 7, clean(f"TESPİT EDİLEN ZAFİYETLER ({len(findings)})"), new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(
+            0,
+            7,
+            clean(f"TESPİT EDİLEN ZAFİYETLER ({len(findings)})"),
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
         if not findings:
             pdf.set_font(family, "", 9)
             pdf.multi_cell(0, 5, clean("Raporlanan zafiyet bulgusu bulunmamaktadır."))
@@ -275,25 +297,25 @@ def _build_fpdf_turkish_pdf(
                     f"Erişilebilirlik: {item.get('availability_impact', '-')}"
                 )
                 pdf.set_font(family, "B", 10)
-                pdf.multi_cell(0, 5.5, clean(f"{idx}. [{sev}] {title}"))
-                pdf.set_font(family, "", 8.5)
-                pdf.multi_cell(0, 4.5, clean(f"OWASP: {owasp} | Motor: {tool} | Konum: {loc}"))
-                pdf.multi_cell(0, 4.5, clean(cia))
+                pdf.multi_cell(0, 6, clean(f"{idx}. [{sev}] {title}"))
+                pdf.set_font(family, "", 8)
+                pdf.multi_cell(0, 5, clean(f"OWASP: {owasp} | Motor: {tool} | Konum: {loc}"))
+                pdf.multi_cell(0, 5, clean(cia))
                 if impact:
-                    pdf.multi_cell(0, 4.5, clean(f"Etki: {impact}"))
+                    pdf.multi_cell(0, 5, clean(f"Etki: {impact}"))
                 if desc:
-                    pdf.multi_cell(0, 4.5, clean(desc))
+                    pdf.multi_cell(0, 5, clean(desc))
                 raw_short = item.get("short_term_actions")
                 if isinstance(raw_short, list) and raw_short:
                     actions_text = "; ".join(str(a) for a in raw_short[:4])
-                    pdf.multi_cell(0, 4.5, clean(f"Kısa Vadeli Aksiyon: {actions_text}"))
+                    pdf.multi_cell(0, 5, clean(f"Kısa Vadeli Aksiyon: {actions_text}"))
                 pdf.ln(2)
 
         if engines:
             pdf.ln(2)
             pdf.set_font(family, "B", 11)
             pdf.cell(0, 7, clean("MOTOR TELEMETRİ ÖZETİ"), new_x="LMARGIN", new_y="NEXT")
-            pdf.set_font(family, "", 8.5)
+            pdf.set_font(family, "", 8)
             for eng in engines:
                 tool_name = str(eng.get("tool_name", "-"))
                 eng_status = str(eng.get("status", "-"))
@@ -307,7 +329,7 @@ def _build_fpdf_turkish_pdf(
                 )
                 pdf.multi_cell(
                     0,
-                    4.5,
+                    5,
                     clean(f"- {tool_name} [{eng_status}] ({count} ham bulgu): {eng_msg}"),
                 )
 
@@ -555,16 +577,17 @@ def _send_smtp_sync(
     html_body: str,
     recipient: str,
     attachments: Sequence[tuple[str, str, str, bytes]],
-) -> None:
+) -> tuple[bool, str]:
     password = (
         settings.smtp_password.get_secret_value().strip()
         if settings.smtp_password is not None
         else ""
     )
     sender = (settings.smtp_from_email or settings.smtp_username or "").strip()
-    if not sender or not settings.smtp_username or not password:
-        logger.warning("SMTP gönderici bilgileri eksik; e-posta gönderimi atlandı.")
-        return
+    if not sender or not settings.smtp_username.strip() or not password:
+        detail = "SMTP_USERNAME, SMTP_PASSWORD veya SMTP_FROM_EMAIL eksik."
+        logger.warning("E-posta gönderimi atlandı: %s", detail)
+        return False, detail
 
     msg = EmailMessage()
     msg["Subject"] = subject
@@ -593,9 +616,13 @@ def _send_smtp_sync(
                 server.ehlo()
                 server.login(settings.smtp_username.strip(), password)
                 server.send_message(msg)
+        detail = f"E-posta başarıyla gönderildi -> {recipient}"
         logger.info("BERSEZ bildirim e-postası gönderildi: %s -> %s", subject, recipient)
+        return True, detail
     except Exception as exc:
-        logger.warning("E-posta gönderimi başarısız oldu (%s): %s", recipient, exc)
+        detail = f"SMTP gönderim hatası ({type(exc).__name__}): {exc}"
+        logger.warning("E-posta gönderimi başarısız oldu (%s): %s", recipient, detail)
+        return False, detail
 
 
 def send_scan_notification(
@@ -614,31 +641,37 @@ def send_scan_notification(
     report_data: Mapping[str, object] | None = None,
     partial_engines: Sequence[Mapping[str, object]] | None = None,
     async_send: bool = True,
-) -> None:
+) -> tuple[bool, str]:
     if not settings.smtp_enabled:
-        return
+        detail = "SMTP_ENABLED=false; .env veya docker-compose.yml içinde SMTP_ENABLED=true tanımlı değil."
+        logger.warning("E-posta gönderimi atlandı: %s", detail)
+        return False, detail
+
     clean_recipient = normalize_email(recipient)
     if clean_recipient is None:
-        return
+        detail = f"Geçersiz veya boş alıcı e-posta adresi: {recipient!r}"
+        logger.warning("E-posta gönderimi atlandı: %s", detail)
+        return False, detail
 
     status_label = _STATUS_META.get(status, (status.upper(), "#0284c7"))[0]
     score_tag = f" [Skor: {security_score}/100]" if security_score is not None else ""
     subject = f"[BERSEZ] {status_label}: {target_url}{score_tag}"
 
     engines_list: list[Mapping[str, object]] = []
-    if report_data and isinstance(report_data.get("engines"), list):
-        engines_list = [e for e in report_data["engines"] if isinstance(e, Mapping)]
+    raw_engines = report_data.get("engines") if report_data else None
+    if isinstance(raw_engines, list):
+        engines_list = [e for e in raw_engines if isinstance(e, Mapping)]
     elif partial_engines:
         engines_list = list(partial_engines)
 
     findings_list: list[Mapping[str, object]] = list(top_findings or [])
-    if not findings_list and report_data and isinstance(report_data.get("findings"), list):
-        findings_list = [f for f in report_data["findings"] if isinstance(f, Mapping)]
+    raw_findings = report_data.get("findings") if report_data else None
+    if not findings_list and isinstance(raw_findings, list):
+        findings_list = [f for f in raw_findings if isinstance(f, Mapping)]
 
     attachments: list[tuple[str, str, str, bytes]] = []
     total_attached_size = 0
 
-    # 1. PDF Rapor Eki (Tamamlanan veya kısmi verisi olan her taramada)
     try:
         pdf_bytes = _build_report_pdf_bytes(
             scan_id=scan_id,
@@ -660,7 +693,6 @@ def send_scan_notification(
     except Exception as exc:
         logger.warning("E-posta PDF eki oluşturulamadı: %s", exc)
 
-    # 2. Ham Motor Verileri ZIP Arşivi Eki
     try:
         zip_bytes = _build_artifacts_zip_bytes(report_data, engines_list)
         if zip_bytes and (total_attached_size + len(zip_bytes)) <= MAX_EMAIL_ATTACHMENT_BYTES:
@@ -691,5 +723,5 @@ def send_scan_notification(
             args=(subject, plain_body, html_body, clean_recipient, attachments),
             daemon=True,
         ).start()
-    else:
-        _send_smtp_sync(subject, plain_body, html_body, clean_recipient, attachments)
+        return True, f"E-posta arka planda gönderime alındı -> {clean_recipient}"
+    return _send_smtp_sync(subject, plain_body, html_body, clean_recipient, attachments)
