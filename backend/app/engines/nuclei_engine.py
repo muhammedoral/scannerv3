@@ -59,6 +59,10 @@ def _failure(
     )
 
 
+def _nuclei_sort_key(finding: EngineFinding) -> tuple[str, str]:
+    return (str(finding.evidence.get("template_id") or ""), finding.url or "")
+
+
 def _find_templates_root() -> Path | None:
     for candidate in _TEMPLATE_ROOT_CANDIDATES:
         if (candidate / "http").is_dir():
@@ -258,6 +262,7 @@ def run_nuclei_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
             error=stderr_text[:500] or None,
         )
 
+    findings.sort(key=_nuclei_sort_key)
     truncated = timed_out or matches_found > NUCLEI_MAX_FINDINGS
     status: EngineStatus = "partial" if truncated else "completed"
     msg = (

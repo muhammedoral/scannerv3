@@ -70,6 +70,19 @@ def _failure(status: EngineStatus, message: str, **summary: object) -> EngineRes
     )
 
 
+def _port_sort_key(item: dict[str, object]) -> int:
+    port_val = item.get("port")
+    if isinstance(port_val, int) and not isinstance(port_val, bool):
+        return port_val
+    return 0
+
+
+def _finding_port_sort_key(finding: EngineFinding) -> tuple[int, str]:
+    port_val = finding.evidence.get("port")
+    port_num = port_val if isinstance(port_val, int) and not isinstance(port_val, bool) else 0
+    return (port_num, finding.finding_id)
+
+
 def _build_nmap_command(hostname: str, *, use_syn: bool) -> list[str]:
     scan_type = "-sS" if use_syn else "-sT"
     return [
@@ -254,7 +267,7 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
         findings.append(
             EngineFinding(
                 finding_id=f"{protocol}-{port_number}",
-                title=f"Open {protocol.upper()} port {port_number}",
+                title=f"Açık {protocol.upper()} portu: {port_number}",
                 severity="info",
                 description=(
                     f"Nmap hedef sunucuda açık {protocol.upper()} portu ({port_number}) tespit etti."
@@ -273,6 +286,9 @@ def run_nmap_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
                 },
             )
         )
+
+    open_ports.sort(key=_port_sort_key)
+    findings.sort(key=_finding_port_sort_key)
 
     return EngineResult(
         tool_name="nmap",

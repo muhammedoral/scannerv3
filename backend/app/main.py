@@ -4,7 +4,7 @@ import json
 import time
 import zipfile
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from kombu.exceptions import OperationalError
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 from sqlalchemy.orm import Session
 
 from app.audit_log import record_audit_event
@@ -50,6 +50,7 @@ from app.target_policy import (
 from app.tasks import prepare_scan
 
 AUDIT_JSONL_PATH = Path("/app/logs/audit.jsonl")
+STALE_SCAN_MINUTES = 15
 
 
 class ScanCreatePayload(ScanCreateRequest):
@@ -92,6 +93,24 @@ def get_authorized_scan(scan_id: str, owner_key: str, db: Session) -> Scan:
             detail="Bu tarama işine erişim anahtarı geçersiz.",
         )
     return scan
+
+
+def _cleanup_stale_scans(db: Session, domain_id: str) -> None:
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=STALE_SCAN_MINUTES)
+    db.execute(
+        update(Scan)
+        .where(
+            Scan.domain_id == domain_id,
+            Scan.status.in_(("queued", "running")),
+            Scan.updated_at < cutoff,
+        )
+        .values(
+            status="failed",
+            message="Zaman aşımı nedeniyle takılı kalan eski tarama otomatik kapatıldı.",
+            updated_at=datetime.now(timezone.utc),
+        )
+    )
+    db.commit()
 
 
 def _create_domain_challenge_record(
@@ -139,7 +158,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="BERSEZ API", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="BERSEZ API", version="1.2.0", lifespan=lifespan)
 
 _allowed_origins = [
     origin.strip()
@@ -365,6 +384,48 @@ def verify_domain(
     return VerifyDomainResponse(id=domain.id, hostname=domain.hostname, verified=True)
 
 
+@app.get(
+    "/api/v1/domains/{domain_id}/scans/history",
+    dependencies=[Depends(require_admin_access)],
+)
+def get_domain_scan_history(
+    domain_id: str,
+    http_response: Response,
+    x_domain_key: str = Header(alias="X-Domain-Key"),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    http_response.headers["Cache-Control"] = "no-store"
+    domain = db.get(Domain, domain_id)
+    if domain is None:
+        raise HTTPException(status_code=404, detail="Alan adı kaydı bulunamadı.")
+
+    access = db.get(DomainAccess, domain.id)
+    if access is None or not owner_key_matches(x_domain_key, access.owner_key_hash):
+        raise HTTPException(status_code=403, detail="Bu alan adına erişim anahtarı geçersiz.")
+
+    scans = db.scalars(
+        select(Scan)
+        .where(Scan.domain_id == domain.id, Scan.status == "completed")
+        .order_by(desc(Scan.created_at))
+        .limit(20)
+    ).all()
+
+    history: list[dict[str, object]] = []
+    for s in reversed(scans):
+        rep = db.get(ScanReport, s.id)
+        if rep is None or not isinstance(rep.results, dict):
+            continue
+        history.append(
+            {
+                "scan_id": s.id,
+                "created_at": s.created_at.isoformat(),
+                "security_score": rep.results.get("security_score"),
+                "iso_27005_risk_level": rep.results.get("iso_27005_risk_level"),
+            }
+        )
+    return history
+
+
 @app.post(
     "/api/v1/scans",
     response_model=ScanResponse,
@@ -399,15 +460,22 @@ def create_scan(
     if domain.verified_at is None:
         domain.verified_at = datetime.now(timezone.utc)
 
+    # Takılı kalmış eski aktif taramaları otomatik temizle
+    _cleanup_stale_scans(db, domain.id)
+
     active_scan = db.scalar(
-        select(Scan.id)
+        select(Scan)
         .where(Scan.domain_id == domain.id, Scan.status.in_(("queued", "running")))
+        .order_by(desc(Scan.created_at))
         .limit(1)
     )
     if active_scan is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Bu alan adı için zaten çalışan bir tarama işi var.",
+            detail=(
+                f"Bu alan adı için zaten çalışan bir tarama işi var "
+                f"(ID: {active_scan.id[:8]}, ilerleme: %{active_scan.progress})."
+            ),
         )
 
     try:

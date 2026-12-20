@@ -124,6 +124,7 @@ type ScanReport = {
 const PROJECT_TITLE = "BERSEZ — Web Güvenlik Denetim ve Raporlama Platformu";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
 const ADMIN_STORAGE_KEY = "scannerv3-admin-key";
+const ACTIVE_SCAN_STORAGE_KEY = "scannerv3-active-scan";
 
 const SCAN_STATUS_LABELS: Record<ScanJob["status"], string> = {
   queued: "Sıraya Alındı",
@@ -423,6 +424,7 @@ export default function App() {
 
   function handleLogout() {
     sessionStorage.removeItem(ADMIN_STORAGE_KEY);
+    sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
     setAuthenticated(false);
     setDomain(null);
     setScan(null);
@@ -436,6 +438,29 @@ export default function App() {
       prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
     );
   }
+
+  useEffect(() => {
+    if (!authenticated || scan) return;
+    const raw = sessionStorage.getItem(ACTIVE_SCAN_STORAGE_KEY);
+    if (!raw) return;
+    try {
+      const saved = JSON.parse(raw) as {
+        scan: ScanJob;
+        domain: DomainChallenge;
+        engines?: string[];
+      };
+      if (saved?.scan?.id && saved?.domain?.hostname) {
+        setDomain(saved.domain);
+        setAddress(saved.domain.hostname);
+        if (Array.isArray(saved.engines) && saved.engines.length > 0) {
+          setSelectedEngines(saved.engines);
+        }
+        setScan(saved.scan);
+      }
+    } catch {
+      sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
+    }
+  }, [authenticated]);
 
   useEffect(() => {
     if (!authenticated || !scan || !["queued", "running"].includes(scan.status)) return;
@@ -454,6 +479,16 @@ export default function App() {
           signal: controller.signal,
         });
         setScan(updatedScan);
+
+        if (["completed", "failed", "blocked"].includes(updatedScan.status)) {
+          sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
+        } else if (domain) {
+          sessionStorage.setItem(
+            ACTIVE_SCAN_STORAGE_KEY,
+            JSON.stringify({ scan: updatedScan, domain, engines: selectedEngines }),
+          );
+        }
+
         const failMatch = updatedScan.message.match(/\[FAIL:([a-z_]+)\]/i);
         if (failMatch?.[1]) {
           const failedKey = failMatch[1].toLowerCase();
@@ -465,6 +500,11 @@ export default function App() {
           const err = reason as Error & { status?: number };
           if (err.status === 401) {
             handleLogout();
+            return;
+          }
+          if (err.status === 404) {
+            sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
+            setScan(null);
             return;
           }
           setError(err.message || "Tarama durumu alınamadı.");
@@ -520,6 +560,7 @@ export default function App() {
     setReport(null);
     setLiveFailedEngines({});
     setAuthorizationConfirmed(false);
+    sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
 
     try {
       const hostname = normalizeUserTarget(address);
@@ -579,6 +620,10 @@ export default function App() {
       });
       setReport(null);
       setScan(createdScan);
+      sessionStorage.setItem(
+        ACTIVE_SCAN_STORAGE_KEY,
+        JSON.stringify({ scan: createdScan, domain, engines: selectedEngines }),
+      );
     } catch (reason) {
       const err = reason as Error & { status?: number };
       if (err.status === 401) {
@@ -708,6 +753,7 @@ export default function App() {
   }
 
   function resetAll() {
+    sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
     setAddress("");
     setDomain(null);
     setScan(null);

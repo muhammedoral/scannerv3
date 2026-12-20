@@ -86,6 +86,12 @@ def _integer(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _status_sort_key(finding: EngineFinding) -> tuple[int, str]:
+    status_val = finding.evidence.get("status")
+    status_num = status_val if isinstance(status_val, int) and not isinstance(status_val, bool) else 0
+    return (status_num, finding.url or "")
+
+
 def _decode_ffuf_word(raw_word: object) -> str | None:
     if not isinstance(raw_word, str) or not raw_word:
         return None
@@ -232,6 +238,7 @@ def run_fuzz_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
                 )
             )
 
+    findings.sort(key=_status_sort_key)
     truncated = observed_count > FFUF_MAX_FINDINGS
     return EngineResult(
         tool_name="fuzz",

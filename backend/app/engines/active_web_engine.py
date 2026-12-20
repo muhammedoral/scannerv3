@@ -28,18 +28,40 @@ SQL_ERROR_SIGNATURES = (
     "odbc sql server driver",
 )
 
+# Bilinen eski sürüm/CVE kontrol eşikleri: (urun_adi, max_guvensiz_surum_tuple, cve, aciklama)
+_KNOWN_VULN_VERSIONS: tuple[tuple[str, tuple[int, ...], str, str], ...] = (
+    ("jquery", (3, 5, 0), "CVE-2020-11022 / CVE-2020-11023", "Eski jQuery sürümünde HTML işleme kaynaklı XSS riski bulunur."),
+    ("nginx", (1, 20, 0), "CVE-2021-23017", "Eski Nginx sürümü bilinen DNS çözümleyici bellek hatasından etkilenebilir."),
+    ("apache", (2, 4, 50), "CVE-2021-41773 / CVE-2021-42013", "Eski Apache HTTPD sürümleri yol geçişi (path traversal) riski taşıyabilir."),
+    ("php", (8, 1, 0), "Eski PHP Dalı", "Destek süresi dolmuş veya eski PHP sürümü güvenlik yamalarından yoksun olabilir."),
+    ("wordpress", (6, 4, 0), "WordPress Güncel Olmayan Sürüm", "Eski WordPress çekirdeği bilinen eklenti/çekirdek zafiyetlerine açık olabilir."),
+)
+
+
+def _parse_version_tuple(raw: str) -> tuple[int, ...] | None:
+    nums = re.findall(r"\d+", raw)
+    if not nums:
+        return None
+    return tuple(int(n) for n in nums[:3])
+
 
 class _PageSurfaceParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.links: set[str] = set()
         self.forms: list[dict[str, object]] = []
+        self.generators: list[str] = []
+        self.scripts: list[str] = []
         self._current_form: dict[str, object] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = {k.lower(): (v or "") for k, v in attrs}
         if tag == "a" and attr_map.get("href"):
             self.links.add(attr_map["href"])
+        elif tag == "meta" and attr_map.get("name", "").lower() == "generator" and attr_map.get("content"):
+            self.generators.append(attr_map["content"])
+        elif tag == "script" and attr_map.get("src"):
+            self.scripts.append(attr_map["src"])
         elif tag == "form":
             self._current_form = {
                 "action": attr_map.get("action", ""),
@@ -71,7 +93,7 @@ def _http_fetch(
     headers: dict[str, str] | None = None,
     timeout: float = 8.0,
 ) -> tuple[int, dict[str, str], str]:
-    req_headers = {"User-Agent": "BersezSecurityAudit/1.0", **(headers or {})}
+    req_headers = {"User-Agent": "BersezSecurityAudit/1.2", **(headers or {})}
     req = Request(url, data=data, headers=req_headers, method=method)
     try:
         with urlopen(req, timeout=timeout) as resp:
@@ -102,13 +124,80 @@ def _inject_query_param(url: str, param: str, payload: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
 
 
+def _check_versions_and_cves(
+    canonical_target: str,
+    resp_headers: dict[str, str],
+    parser: _PageSurfaceParser,
+    findings: list[EngineFinding],
+) -> dict[str, str]:
+    detected: dict[str, str] = {}
+    server = resp_headers.get("server", "").strip()
+    powered = resp_headers.get("x-powered-by", "").strip()
+
+    if server:
+        detected["server"] = server
+        if re.search(r"/\d+\.\d+", server):
+            findings.append(
+                EngineFinding(
+                    finding_id="active-header-server-version",
+                    title="Sunucu Sürüm Bilgisi İfşası (Server Başlığı)",
+                    severity="low",
+                    description=f"HTTP Server başlığı sürüm bilgisi döndürüyor: '{server}'.",
+                    url=canonical_target,
+                    confidence="High",
+                    evidence={"header": "Server", "server_banner": server},
+                )
+            )
+    if powered:
+        detected["x_powered_by"] = powered
+        findings.append(
+            EngineFinding(
+                finding_id="active-header-x-powered-by",
+                title="Teknoloji/Sürüm Bilgisi İfşası (X-Powered-By)",
+                severity="low",
+                description=f"X-Powered-By başlığı arka uç teknolojisini ifşa ediyor: '{powered}'.",
+                url=canonical_target,
+                confidence="High",
+                evidence={"header": "X-Powered-By", "version": powered},
+            )
+        )
+
+    candidates = [server, powered, *parser.generators, *parser.scripts]
+    seen_cves: set[str] = set()
+    for text in candidates:
+        low = text.lower()
+        for product, max_ver, cve_ref, note in _KNOWN_VULN_VERSIONS:
+            if product not in low or cve_ref in seen_cves:
+                continue
+            ver_match = re.search(rf"{product}[/\-@\s]*v?(\d+\.\d+(?:\.\d+)?)", low)
+            if not ver_match:
+                continue
+            ver_str = ver_match.group(1)
+            ver_tuple = _parse_version_tuple(ver_str)
+            detected[product] = ver_str
+            if ver_tuple and ver_tuple < max_ver:
+                seen_cves.add(cve_ref)
+                findings.append(
+                    EngineFinding(
+                        finding_id=f"active-cve-{product}",
+                        title=f"Eski {product.title()} Sürümü Tespit Edildi ({ver_str})",
+                        severity="medium",
+                        description=f"{note} İlgili referans: {cve_ref}.",
+                        url=canonical_target,
+                        confidence="Medium",
+                        evidence={"product": product, "version": ver_str, "cve": cve_ref},
+                    )
+                )
+    return detected
+
+
 def run_active_web_engine(target_url: str) -> EngineResult:
     canonical_target = validate_allowed_target_url(target_url)
     base_host = urlsplit(canonical_target).hostname or ""
     findings: list[EngineFinding] = []
     stage_logs: list[str] = []
 
-    status, _, root_html = _http_fetch(canonical_target)
+    status, root_headers, root_html = _http_fetch(canonical_target)
     if status == 0:
         return EngineResult(
             tool_name="active_web",
@@ -120,14 +209,36 @@ def run_active_web_engine(target_url: str) -> EngineResult:
     parser = _PageSurfaceParser()
     parser.feed(root_html)
 
-    # 1. Link ve Hassas Dosya Keşfi
+    # 1. Teknoloji / Sürüm & Bilinen CVE Kontrolü
+    detected_versions = _check_versions_and_cves(canonical_target, root_headers, parser, findings)
+    stage_logs.append(f"Teknoloji/sürüm tespiti tamamlandı ({len(detected_versions)} bileşen).")
+
+    # 2. Güvenli CORS Yansıma Kontrolü
+    evil_origin = "https://bersez-audit-origin.invalid"
+    _, cors_headers, _ = _http_fetch(canonical_target, headers={"Origin": evil_origin})
+    acao = cors_headers.get("access-control-allow-origin", "")
+    acac = cors_headers.get("access-control-allow-credentials", "").lower()
+    if acao == evil_origin and acac == "true":
+        findings.append(
+            EngineFinding(
+                finding_id="active-cors-reflect",
+                title="Aşırı İzinli CORS Yapılandırması (Origin Yansıması)",
+                severity="high",
+                description="Sunucu güvenilmeyen Origin başlığını Access-Control-Allow-Origin olarak yansıtıyor ve credentials izni veriyor.",
+                url=canonical_target,
+                confidence="High",
+                evidence={"header": "Access-Control-Allow-Origin", "category": "CORS"},
+            )
+        )
+    stage_logs.append("CORS origin kontrolü tamamlandı.")
+
+    # 3. Link ve Hassas Dosya Keşfi
     discovered_urls: set[str] = {canonical_target}
     for href in list(parser.links)[:60]:
         full = urljoin(canonical_target + "/", href)
         parsed = urlsplit(full)
         if parsed.hostname == base_host and parsed.scheme in {"http", "https"}:
             discovered_urls.add(full)
-    stage_logs.append(f"Sayfa içi {len(discovered_urls)} dahili bağlantı keşfedildi.")
 
     for path, sev, title in SENSITIVE_PATHS:
         probe_url = urljoin(canonical_target, path)
@@ -152,7 +263,7 @@ def run_active_web_engine(target_url: str) -> EngineResult:
             )
     stage_logs.append("Hassas dosya ve gizli dizin kontrolleri tamamlandı.")
 
-    # 2. Zararsız Canary ile XSS & HTML Injection Yoklaması
+    # 4. Zararsız Canary ile XSS, HTML Injection ve SQLi Kontrolleri
     param_targets: list[tuple[str, str]] = []
     for link in discovered_urls:
         q = parse_qsl(urlsplit(link).query, keep_blank_values=True)
@@ -178,11 +289,9 @@ def run_active_web_engine(target_url: str) -> EngineResult:
             findings.append(
                 EngineFinding(
                     finding_id=f"active-xss-{param_name}",
-                    title=f"Reflected XSS / HTML Injection Sinyali ('{param_name}' parametresi)",
+                    title=f"Yansıtılmış XSS / HTML Injection Sinyali ('{param_name}' parametresi)",
                     severity="high",
-                    description=(
-                        f"'{param_name}' parametresine gönderilen zararsız HTML/XSS belirteci yanıt gövdesinde encode edilmeden yansıdı."
-                    ),
+                    description=f"'{param_name}' parametresine gönderilen zararsız HTML/XSS belirteci encode edilmeden yanıt gövdesine yansıdı.",
                     url=injected_url,
                     confidence="High",
                     evidence={"parameter": param_name, "canary": canary},
@@ -192,18 +301,15 @@ def run_active_web_engine(target_url: str) -> EngineResult:
             findings.append(
                 EngineFinding(
                     finding_id=f"active-html-attr-{param_name}",
-                    title=f"HTML Attribute Kaçış Eksikliği ('{param_name}' parametresi)",
+                    title=f"HTML Öznitelik Kaçış Eksikliği ('{param_name}' parametresi)",
                     severity="medium",
-                    description=(
-                        f"'{param_name}' parametresinde tırnak işareti kaçırılmadan HTML özniteliği içine yansıdı."
-                    ),
+                    description=f"'{param_name}' parametresinde tırnak işareti kaçırılmadan HTML özniteliği içine yansıdı.",
                     url=injected_url,
                     confidence="Medium",
                     evidence={"parameter": param_name, "canary": canary},
                 )
             )
 
-        # 3. Zararsız SQL Injection Sözdizimi Sinyali
         sqli_url = _inject_query_param(test_url, param_name, f"{canary}'")
         _, _, sqli_body = _http_fetch(sqli_url)
         lower_sqli = sqli_body.lower()
@@ -214,9 +320,7 @@ def run_active_web_engine(target_url: str) -> EngineResult:
                     finding_id=f"active-sqli-{param_name}",
                     title=f"Veritabanı Hata İmzası / Olası SQL Injection ('{param_name}')",
                     severity="critical",
-                    description=(
-                        f"'{param_name}' parametresine gönderilen zararsız tek tırnak yoklaması veritabanı hata mesajı ('{matched_sig}') tetikledi."
-                    ),
+                    description=f"'{param_name}' parametresine gönderilen zararsız tek tırnak yoklaması veritabanı hata mesajı ('{matched_sig}') tetikledi.",
                     url=sqli_url,
                     confidence="High",
                     evidence={"parameter": param_name, "db_signature": matched_sig},
@@ -224,13 +328,13 @@ def run_active_web_engine(target_url: str) -> EngineResult:
             )
     stage_logs.append("XSS, HTML Injection ve SQLi zararsız canary testleri tamamlandı.")
 
-    # 4. Dosya Yükleme (File Upload) Formu Kontrolü
+    # 5. Dosya Yükleme Kontrolü
     for idx, form in enumerate(parser.forms):
         raw_inputs = form.get("inputs")
         inputs_list = raw_inputs if isinstance(raw_inputs, list) else []
         file_inputs = [
             inp for inp in inputs_list if isinstance(inp, dict) and inp.get("type") == "file"
-        ]  # type: ignore[union-attr]
+        ]
         if not file_inputs:
             continue
         upload_url = urljoin(canonical_target + "/", str(form.get("action") or ""))
@@ -255,9 +359,7 @@ def run_active_web_engine(target_url: str) -> EngineResult:
                     finding_id=f"active-upload-{idx}",
                     title="Kısıtlanmamış HTML Dosya Yükleme Davranışı",
                     severity="high",
-                    description=(
-                        "Dosya yükleme uç noktası zararsız .html uzantılı test dosyasını kabul etti; uzantı/MIME beyaz listesi ve harici depolama uygulanmalıdır."
-                    ),
+                    description="Dosya yükleme uç noktası zararsız .html uzantılı test dosyasını kabul etti; uzantı/MIME beyaz listesi uygulanmalıdır.",
                     url=upload_url,
                     confidence="Medium",
                     evidence={"upload_url": upload_url, "field": field_name, "http_status": up_status},
@@ -270,8 +372,9 @@ def run_active_web_engine(target_url: str) -> EngineResult:
         status="completed",
         findings=findings,
         raw_summary={
-            "message": "Aktif OWASP Top 10 web güvenlik kontrolleri (dosya keşfi, XSS, HTML, SQLi, upload) tamamlandı.",
+            "message": "Aktif Web kontrolleri (sürüm/CVE, CORS, dosya keşfi, XSS, HTML, SQLi, upload) tamamlandı.",
             "stages": stage_logs,
+            "detected_versions": detected_versions,
             "discovered_links_count": len(discovered_urls),
             "tested_parameters_count": len(param_targets),
         },
