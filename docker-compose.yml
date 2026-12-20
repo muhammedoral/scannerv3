@@ -53,6 +53,12 @@ services:
       ADMIN_ACCESS_KEY: ${ADMIN_ACCESS_KEY}
       LAB_ZAP_API_URL: http://zap:8080
       LAB_ZAP_API_KEY: ${LAB_ZAP_API_KEY:-scannerv3-zap-key}
+      SMTP_ENABLED: ${SMTP_ENABLED:-false}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
     depends_on:
       db:
         condition: service_healthy
@@ -113,6 +119,12 @@ services:
       LAB_ZAP_API_KEY: ${LAB_ZAP_API_KEY:-scannerv3-zap-key}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       ADMIN_ACCESS_KEY: ${ADMIN_ACCESS_KEY}
+      SMTP_ENABLED: ${SMTP_ENABLED:-false}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
     depends_on:
       db:
         condition: service_healthy
