@@ -22,5 +22,13 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     admin_access_key: SecretStr | None = None
 
+    # Gönderici SMTP ayarları (alıcı adres her taramada kullanıcıdan alınır)
+    smtp_enabled: bool = False
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: SecretStr | None = None
+    smtp_from_email: str = ""
+
 
 settings = Settings()

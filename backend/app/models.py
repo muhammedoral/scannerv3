@@ -40,6 +40,7 @@ class Scan(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     domain_id: Mapped[str] = mapped_column(ForeignKey("domains.id"), index=True)
     target_url: Mapped[str] = mapped_column(String(512))
+    notify_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     authorization_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
     progress: Mapped[int] = mapped_column(Integer, default=0)
@@ -59,6 +60,7 @@ class ScanReport(Base):
         ForeignKey("scans.id", ondelete="CASCADE"), primary_key=True
     )
     results: Mapped[dict] = mapped_column(JSON)
+
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"

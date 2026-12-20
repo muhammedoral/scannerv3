@@ -230,6 +230,10 @@ function normalizeUserTarget(rawInput: string): string {
   return parsed.hostname.toLowerCase();
 }
 
+function isValidEmailInput(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value);
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit,
@@ -384,6 +388,7 @@ export default function App() {
   const [authError, setAuthError] = useState("");
 
   const [address, setAddress] = useState("");
+  const [notifyEmail, setNotifyEmail] = useState("");
   const [domain, setDomain] = useState<DomainChallenge | null>(null);
   const [selectedEngines, setSelectedEngines] = useState<string[]>(ALL_ENGINE_KEYS);
   const [liveFailedEngines, setLiveFailedEngines] = useState<Record<string, boolean>>({});
@@ -430,6 +435,7 @@ export default function App() {
     setDomain(null);
     setScan(null);
     setReport(null);
+    setNotifyEmail("");
     setLiveFailedEngines({});
     setError("");
   }
@@ -621,7 +627,6 @@ export default function App() {
       };
       setDomain(nextDomain);
 
-      // Tarayıcı kapatılıp açıldıysa devam eden taramayı otomatik yakala
       if (effectiveOwnerKey) {
         await attachActiveScan(nextDomain, effectiveOwnerKey);
       }
@@ -639,6 +644,13 @@ export default function App() {
 
   async function startScan() {
     if (!domain || !authorizationConfirmed || selectedEngines.length === 0) return;
+
+    const trimmedEmail = notifyEmail.trim();
+    if (trimmedEmail && !isValidEmailInput(trimmedEmail)) {
+      setError("Lütfen geçerli bir e-posta adresi girin veya alanı boş bırakın.");
+      return;
+    }
+
     setError("");
     setBusy(true);
     setLiveFailedEngines({});
@@ -655,6 +667,7 @@ export default function App() {
           domain_id: domain.id,
           authorization_confirmed: true,
           selected_engines: selectedEngines,
+          notify_email: trimmedEmail || null,
         }),
       });
       setReport(null);
@@ -829,6 +842,7 @@ export default function App() {
   function resetAll() {
     sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
     setAddress("");
+    setNotifyEmail("");
     setDomain(null);
     setScan(null);
     setReport(null);
@@ -1072,7 +1086,7 @@ export default function App() {
           </section>
         )}
 
-        {/* Adım 2: Motor Seçimi & Yetki Onayı */}
+        {/* Adım 2: Motor Seçimi, Bildirim E-postası & Yetki Onayı */}
         {domain && !scan && (
           <section className="glass-sheet verify-sheet" aria-live="polite">
             <div className="sheet-top">
@@ -1163,6 +1177,42 @@ export default function App() {
                   En az bir tarama motoru seçmelisiniz.
                 </p>
               )}
+            </div>
+
+            <div style={{ margin: "16px 0" }}>
+              <label
+                className="kicker"
+                htmlFor="notify-email-input"
+                style={{ display: "block", marginBottom: 8 }}
+              >
+                SONUÇ BİLDİRİM E-POSTASI (İSTEĞE BAĞLI)
+              </label>
+              <input
+                autoComplete="email"
+                disabled={busy}
+                id="notify-email-input"
+                onChange={(e) => {
+                  setNotifyEmail(e.target.value);
+                  if (error) setError("");
+                }}
+                placeholder="Raporun gönderileceği e-posta adresi (ör. adiniz@domain.com)"
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "11px 14px",
+                  borderRadius: 10,
+                  border: "1px solid rgba(255, 255, 255, 0.14)",
+                  background: "rgba(15, 23, 42, 0.55)",
+                  color: "#f8fafc",
+                  fontSize: 14,
+                  outline: "none",
+                }}
+                type="email"
+                value={notifyEmail}
+              />
+              <small style={{ display: "block", marginTop: 6, color: "#94a3b8", fontSize: 12 }}>
+                E-posta girerseniz tarama tamamlandığında, iptal edildiğinde veya hata oluştuğunda özet bildirim bu adrese gönderilir.
+              </small>
             </div>
 
             <label className="switch-row">

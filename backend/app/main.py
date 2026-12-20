@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from kombu.exceptions import OperationalError
-from sqlalchemy import desc, select, update
+from sqlalchemy import desc, inspect, select, text, update
 from sqlalchemy.orm import Session
 
 from app.audit_log import record_audit_event
@@ -24,6 +24,7 @@ from app.domain_verification import (
     owner_key_matches,
 )
 from app.models import AuditLog, Domain, DomainAccess, Scan, ScanReport
+from app.notifier import normalize_email, send_scan_notification
 from app.rate_limits import (
     DAILY_SCAN_LIMIT,
     DAILY_SCAN_WINDOW_SECONDS,
@@ -56,6 +57,7 @@ STALE_SCAN_MINUTES = 15
 
 class ScanCreatePayload(ScanCreateRequest):
     selected_engines: list[str] | None = None
+    notify_email: str | None = None
 
 
 def require_admin_access(
@@ -156,10 +158,14 @@ def _create_domain_challenge_record(
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     Base.metadata.create_all(bind=engine)
+    cols = {col["name"] for col in inspect(engine).get_columns("scans")}
+    if "notify_email" not in cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE scans ADD COLUMN notify_email VARCHAR(255)"))
     yield
 
 
-app = FastAPI(title="BERSEZ API", version="1.2.1", lifespan=lifespan)
+app = FastAPI(title="BERSEZ API", version="1.3.1", lifespan=lifespan)
 
 _allowed_origins = [
     origin.strip()
@@ -476,6 +482,15 @@ def create_scan(
             detail="Tarama için hedef üzerinde yetkiniz olduğunu onaylamalısınız.",
         )
 
+    notify_email: str | None = None
+    if request.notify_email and request.notify_email.strip():
+        notify_email = normalize_email(request.notify_email)
+        if notify_email is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Geçerli bir bildirim e-posta adresi girin.",
+            )
+
     domain = db.get(Domain, request.domain_id)
     if domain is None:
         raise HTTPException(status_code=404, detail="Alan adı kaydı bulunamadı.")
@@ -539,6 +554,7 @@ def create_scan(
         id=str(uuid4()),
         domain_id=domain.id,
         target_url=target_url,
+        notify_email=notify_email,
         authorization_confirmed=True,
         status="queued",
         progress=0,
@@ -590,6 +606,8 @@ def cancel_scan(
     http_response.headers["Cache-Control"] = "no-store"
     scan = get_authorized_scan(scan_id, x_domain_key, db)
     if scan.status in {"queued", "running"}:
+        prev_progress = scan.progress
+        recipient = scan.notify_email
         scan.status = "failed"
         scan.message = "Tarama kullanıcı tarafından iptal edildi."
         scan.updated_at = datetime.now(timezone.utc)
@@ -607,9 +625,17 @@ def cancel_scan(
         db.commit()
         db.refresh(scan)
         try:
-            celery_app.control.revoke(scan.id, terminate=False)
+            celery_app.control.revoke(scan.id, terminate=True, signal="SIGTERM")
         except Exception:
             pass
+        send_scan_notification(
+            scan_id=scan.id,
+            target_url=scan.target_url,
+            status="cancelled",
+            progress=prev_progress,
+            message=f"Tarama %{prev_progress} aşamasında kullanıcı tarafından iptal edildi.",
+            recipient=recipient,
+        )
     return scan
 
 

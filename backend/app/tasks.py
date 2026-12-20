@@ -27,6 +27,7 @@ from app.gemini_analysis import (
     compute_iso27005_score,
 )
 from app.models import Scan, ScanReport, utc_now
+from app.notifier import send_scan_notification
 from app.passive_checks import check_lab_http_and_headers
 from app.target_policy import (
     TargetPolicyError,
@@ -158,6 +159,7 @@ def prepare_scan(
     scan_id: str,
     selected_engines: list[str] | None = None,
 ) -> None:
+    engine_results: list[EngineResult] = []
     with SessionLocal() as session:
         scan = session.get(Scan, scan_id)
         if scan is None:
@@ -165,6 +167,7 @@ def prepare_scan(
         if scan.status != "queued":
             return
 
+        recipient = scan.notify_email
         scan.status = "running"
         scan.progress = 5
         scan.message = "Tarama işi arka plan worker'ı tarafından alındı; denetim başlatılıyor."
@@ -201,7 +204,6 @@ def prepare_scan(
                 active_stages = list(_ENGINE_STAGES)
 
             total_stages = len(active_stages)
-            engine_results: list[EngineResult] = []
 
             for idx, (engine_key, label, timeout_sec, desc, run_engine) in enumerate(active_stages):
                 if _is_scan_cancelled(session, scan):
@@ -290,6 +292,34 @@ def prepare_scan(
             scan.message = "Denetim tamamlandı: Tekilleştirilmiş Türkçe rapor ve ham motor çıktıları hazır."
             scan.updated_at = utc_now()
             session.commit()
+
+            raw_score = report.get("security_score")
+            score_val = raw_score if isinstance(raw_score, int) and not isinstance(raw_score, bool) else None
+            raw_risk = report.get("iso_27005_risk_level")
+            risk_val = raw_risk if isinstance(raw_risk, str) else None
+            raw_summary = report.get("executive_summary")
+            summary_val = raw_summary if isinstance(raw_summary, str) else None
+            raw_findings = report.get("findings")
+            findings_list = (
+                [item for item in raw_findings if isinstance(item, dict)]
+                if isinstance(raw_findings, list)
+                else []
+            )
+            send_scan_notification(
+                scan_id=scan.id,
+                target_url=allowed_target,
+                status="completed",
+                progress=100,
+                message=scan.message,
+                recipient=recipient,
+                security_score=score_val,
+                risk_level=risk_val,
+                findings_count=len(findings_list),
+                executive_summary=summary_val,
+                top_findings=findings_list,
+                report_data=report,
+                async_send=False,
+            )
         except TargetPolicyError as exc:
             session.rollback()
             scan = session.get(Scan, scan_id)
@@ -300,6 +330,15 @@ def prepare_scan(
             scan.message = f"Hedef politikası nedeniyle iş durduruldu: {exc}"
             scan.updated_at = utc_now()
             session.commit()
+            send_scan_notification(
+                scan_id=scan.id,
+                target_url=scan.target_url,
+                status="blocked",
+                progress=0,
+                message=scan.message,
+                recipient=scan.notify_email,
+                async_send=False,
+            )
         except Exception:
             session.rollback()
             logger.exception("Scan task failed for scan %s", scan_id)
@@ -307,8 +346,22 @@ def prepare_scan(
             if scan is None:
                 raise
             if scan.status == "running":
+                last_progress = scan.progress
                 scan.status = "failed"
                 scan.progress = 0
                 scan.message = "Tarama beklenmeyen bir hata nedeniyle tamamlanamadı. Ayrıntılar sunucu günlüklerine yazıldı."
                 scan.updated_at = utc_now()
                 session.commit()
+                partial_serialized = [
+                    eng.model_dump(mode="json") for eng in engine_results
+                ]
+                send_scan_notification(
+                    scan_id=scan.id,
+                    target_url=scan.target_url,
+                    status="failed",
+                    progress=last_progress,
+                    message=scan.message,
+                    recipient=scan.notify_email,
+                    partial_engines=partial_serialized,
+                    async_send=False,
+                )

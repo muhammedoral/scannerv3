@@ -4,10 +4,10 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
-from app.engines.base import EngineFinding, EngineResult
+from app.engines.base import EngineFinding, EngineResult, Severity
 from app.target_policy import validate_allowed_target_url
 
-SENSITIVE_PATHS: list[tuple[str, str, str]] = [
+SENSITIVE_PATHS: list[tuple[str, Severity, str]] = [
     ("/.env", "critical", "Ortam Değişkenleri Dosyası (.env) Dışa Açık"),
     ("/.git/HEAD", "high", "Git Depo Meta Verisi (.git/HEAD) Dışa Açık"),
     ("/phpinfo.php", "medium", "PHP Bilgi Sayfası (phpinfo.php) Erişilebilir"),
@@ -28,13 +28,37 @@ SQL_ERROR_SIGNATURES = (
     "odbc sql server driver",
 )
 
-# Bilinen eski sürüm/CVE kontrol eşikleri: (urun_adi, max_guvensiz_surum_tuple, cve, aciklama)
 _KNOWN_VULN_VERSIONS: tuple[tuple[str, tuple[int, ...], str, str], ...] = (
-    ("jquery", (3, 5, 0), "CVE-2020-11022 / CVE-2020-11023", "Eski jQuery sürümünde HTML işleme kaynaklı XSS riski bulunur."),
-    ("nginx", (1, 20, 0), "CVE-2021-23017", "Eski Nginx sürümü bilinen DNS çözümleyici bellek hatasından etkilenebilir."),
-    ("apache", (2, 4, 50), "CVE-2021-41773 / CVE-2021-42013", "Eski Apache HTTPD sürümleri yol geçişi (path traversal) riski taşıyabilir."),
-    ("php", (8, 1, 0), "Eski PHP Dalı", "Destek süresi dolmuş veya eski PHP sürümü güvenlik yamalarından yoksun olabilir."),
-    ("wordpress", (6, 4, 0), "WordPress Güncel Olmayan Sürüm", "Eski WordPress çekirdeği bilinen eklenti/çekirdek zafiyetlerine açık olabilir."),
+    (
+        "jquery",
+        (3, 5, 0),
+        "CVE-2020-11022 / CVE-2020-11023",
+        "Eski jQuery sürümünde HTML işleme kaynaklı XSS riski bulunur.",
+    ),
+    (
+        "nginx",
+        (1, 20, 0),
+        "CVE-2021-23017",
+        "Eski Nginx sürümü bilinen DNS çözümleyici bellek hatasından etkilenebilir.",
+    ),
+    (
+        "apache",
+        (2, 4, 50),
+        "CVE-2021-41773 / CVE-2021-42013",
+        "Eski Apache HTTPD sürümleri yol geçişi (path traversal) riski taşıyabilir.",
+    ),
+    (
+        "php",
+        (8, 1, 0),
+        "Eski PHP Dalı",
+        "Destek süresi dolmuş veya eski PHP sürümü güvenlik yamalarından yoksun olabilir.",
+    ),
+    (
+        "wordpress",
+        (6, 4, 0),
+        "WordPress Güncel Olmayan Sürüm",
+        "Eski WordPress çekirdeği bilinen eklenti/çekirdek zafiyetlerine açık olabilir.",
+    ),
 )
 
 
@@ -43,6 +67,12 @@ def _parse_version_tuple(raw: str) -> tuple[int, ...] | None:
     if not nums:
         return None
     return tuple(int(n) for n in nums[:3])
+
+
+def _looks_like_html(headers_map: dict[str, str], body_text: str) -> bool:
+    ctype = headers_map.get("content-type", "").lower()
+    sample = body_text.lstrip()[:400].lower()
+    return "text/html" in ctype or sample.startswith("<!doctype html") or "<html" in sample
 
 
 class _PageSurfaceParser(HTMLParser):
@@ -93,7 +123,7 @@ def _http_fetch(
     headers: dict[str, str] | None = None,
     timeout: float = 8.0,
 ) -> tuple[int, dict[str, str], str]:
-    req_headers = {"User-Agent": "BersezSecurityAudit/1.2", **(headers or {})}
+    req_headers = {"User-Agent": "BersezSecurityAudit/1.3", **(headers or {})}
     req = Request(url, data=data, headers=req_headers, method=method)
     try:
         with urlopen(req, timeout=timeout) as resp:
@@ -232,7 +262,7 @@ def run_active_web_engine(target_url: str) -> EngineResult:
         )
     stage_logs.append("CORS origin kontrolü tamamlandı.")
 
-    # 3. Link ve Hassas Dosya Keşfi
+    # 3. Link ve Hassas Dosya Keşfi (SPA soft-404 yanlış pozitif korumalı)
     discovered_urls: set[str] = {canonical_target}
     for href in list(parser.links)[:60]:
         full = urljoin(canonical_target + "/", href)
@@ -242,25 +272,50 @@ def run_active_web_engine(target_url: str) -> EngineResult:
 
     for path, sev, title in SENSITIVE_PATHS:
         probe_url = urljoin(canonical_target, path)
-        p_status, _, p_body = _http_fetch(probe_url)
-        if p_status == 200 and len(p_body.strip()) > 0:
-            if path == "/.env" and "=" not in p_body:
+        p_status, p_headers, p_body = _http_fetch(probe_url)
+        if p_status != 200 or not p_body.strip():
+            continue
+
+        is_html = _looks_like_html(p_headers, p_body)
+        if path == "/.env":
+            if is_html or not re.search(r"^[A-Z0-9_]{2,}\s*=\s*.+", p_body, re.MULTILINE):
                 continue
-            if path == "/.git/HEAD" and "ref:" not in p_body:
+        elif path == "/.git/HEAD":
+            if is_html or not p_body.lstrip().startswith("ref: refs/"):
                 continue
-            if path == "/phpinfo.php" and "php version" not in p_body.lower():
+        elif path == "/phpinfo.php":
+            low_body = p_body.lower()
+            if "php version" not in low_body or "phpinfo()" not in low_body:
                 continue
-            findings.append(
-                EngineFinding(
-                    finding_id=f"active-file-{path.strip('/').replace('/', '-')}",
-                    title=title,
-                    severity=sev,  # type: ignore[arg-type]
-                    description=f"Hassas veya yapılandırma dosyası ({probe_url}) HTTP 200 yanıtı ile erişilebilir durumda.",
-                    url=probe_url,
-                    confidence="High",
-                    evidence={"path": path, "http_status": p_status},
-                )
+        elif path == "/backup.zip":
+            ctype = p_headers.get("content-type", "").lower()
+            if is_html or (
+                not p_body.startswith("PK")
+                and "zip" not in ctype
+                and "octet-stream" not in ctype
+            ):
+                continue
+        elif path == "/config.php.bak":
+            if is_html and "<?php" not in p_body.lower():
+                continue
+        elif path == "/robots.txt":
+            low_body = p_body.lower()
+            if is_html or not any(
+                k in low_body for k in ("user-agent:", "disallow:", "sitemap:")
+            ):
+                continue
+
+        findings.append(
+            EngineFinding(
+                finding_id=f"active-file-{path.strip('/').replace('/', '-')}",
+                title=title,
+                severity=sev,
+                description=f"Hassas veya yapılandırma dosyası ({probe_url}) HTTP 200 yanıtı ile erişilebilir durumda.",
+                url=probe_url,
+                confidence="High",
+                evidence={"path": path, "http_status": p_status},
             )
+        )
     stage_logs.append("Hassas dosya ve gizli dizin kontrolleri tamamlandı.")
 
     # 4. Zararsız Canary ile XSS, HTML Injection ve SQLi Kontrolleri
@@ -274,8 +329,10 @@ def run_active_web_engine(target_url: str) -> EngineResult:
         action_url = urljoin(canonical_target + "/", str(form.get("action") or ""))
         if urlsplit(action_url).hostname != base_host:
             continue
+        raw_form_inputs = form.get("inputs")
+        form_inputs = raw_form_inputs if isinstance(raw_form_inputs, list) else []
         if form.get("method") == "get":
-            for inp in form.get("inputs", []):  # type: ignore[attr-defined]
+            for inp in form_inputs:
                 if isinstance(inp, dict) and inp.get("name") and inp.get("type") != "file":
                     param_targets.append((action_url, str(inp["name"])))
 

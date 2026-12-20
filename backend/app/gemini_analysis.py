@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 from collections.abc import Mapping, Sequence
@@ -248,8 +249,20 @@ def canonical_finding_key(
 
 
 def compute_iso27005_score(findings: Sequence[object]) -> tuple[int, str]:
-    total_penalty = 0
-    max_risk = 0
+    """ISO/IEC 27005 olasılık + CIA etkisi tabanlı, 0'a çakılmayan deterministik skor."""
+    severity_base = {
+        "critical": 22.0,
+        "high": 12.0,
+        "medium": 6.0,
+        "low": 2.0,
+        "unknown": 2.0,
+        "info": 0.0,
+    }
+    likelihood_mult = {0: 0.5, 1: 0.8, 2: 1.0, 3: 1.25, 4: 1.4}
+    sev_ranks = {"info": 0, "unknown": 1, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+    total_weight = 0.0
+    max_sev_rank = 0
 
     for f in findings:
         if isinstance(f, dict):
@@ -268,35 +281,30 @@ def compute_iso27005_score(findings: Sequence[object]) -> tuple[int, str]:
         if sev_raw in {"info", "bilgi"}:
             continue
 
+        base = severity_base.get(sev_raw, 2.0)
         likelihood = _LEVEL_MAP.get(like_raw, 2)
         impact = max(
             _LEVEL_MAP.get(c_raw, 1),
             _LEVEL_MAP.get(i_raw, 1),
             _LEVEL_MAP.get(a_raw, 0),
         )
-        risk = likelihood * impact
-        max_risk = max(max_risk, risk)
+        cia_factor = 0.75 + (impact * 0.12)
+        total_weight += base * likelihood_mult.get(likelihood, 1.0) * cia_factor
+        max_sev_rank = max(max_sev_rank, sev_ranks.get(sev_raw, 1))
 
-        if risk >= 9 or sev_raw == "critical":
-            total_penalty += 25
-        elif risk >= 6 or sev_raw == "high":
-            total_penalty += 15
-        elif risk >= 3 or sev_raw == "medium":
-            total_penalty += 8
-        elif risk >= 1 or sev_raw == "low":
-            total_penalty += 3
+    if total_weight <= 0:
+        return 100, "Düşük"
 
-    score = max(0, min(100, 100 - total_penalty))
-    if max_risk >= 9 or score < 40:
+    score = max(5, min(99, round(100.0 * math.exp(-total_weight / 65.0))))
+
+    if max_sev_rank >= 4 or score < 35:
         level = "Kritik"
-    elif max_risk >= 6 or score < 60:
+    elif max_sev_rank >= 3 or score < 55:
         level = "Yüksek"
-    elif max_risk >= 3 or score < 80:
+    elif max_sev_rank >= 2 or score < 78:
         level = "Orta"
-    elif max_risk >= 1 or total_penalty > 0:
-        level = "Düşük"
     else:
-        level = "Bilgi"
+        level = "Düşük"
     return score, level
 
 
