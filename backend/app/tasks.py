@@ -24,6 +24,7 @@ from app.gemini_analysis import (
     GeminiAnalysisError,
     analyze_engine_results,
     canonical_finding_key,
+    collect_detected_stack,
     compute_iso27005_score,
 )
 from app.models import Scan, ScanReport, utc_now
@@ -41,18 +42,16 @@ logger = logging.getLogger(__name__)
 _ENGINE_STAGES: tuple[tuple[str, str, int, str, Callable[[str], EngineResult]], ...] = (
     ("zap", "OWASP ZAP", 120, "Hedef web uygulamasında sayfa keşfi ve pasif/aktif güvenlik analizi yapılıyor.", run_zap_engine),
     ("wapiti", "Wapiti", 120, "Form, girdi ve parametrelerde güvenlik zafiyetleri kontrol ediliyor.", run_wapiti_engine),
-    ("nuclei", "Nuclei", 120, "Bilinen zafiyet ve yapılandırma şablonlarıyla tarama yapılıyor.", run_nuclei_engine),
+    ("nuclei", "Nuclei", 120, "Teknoloji, yapılandırma ve güncel web CVE şablonlarıyla tarama yapılıyor.", run_nuclei_engine),
     ("nikto", "Nikto", 120, "Sunucu başlıkları, dizinler ve eski bileşen kontrolleri yürütülüyor.", run_nikto_engine),
     ("fuzz", "ffuf", 75, "Bağlantılar dışında gizli dizin ve dosya yolları keşfediliyor.", run_fuzz_engine),
-    ("active_web", "Aktif Web", 75, "Hassas dosya, sürüm/CVE, XSS/HTML, SQLi, CORS ve dosya yükleme kontrolleri yapılıyor.", run_active_web_engine),
+    ("active_web", "Aktif Web", 90, "Hassas dosya, sürüm/CVE, çerez, SRI, XSS/HTML, SQLi, brute-force hız sınırı ve upload kontrolleri yapılıyor.", run_active_web_engine),
     ("cmseek", "CMSeeK", 60, "İçerik yönetim sistemi ve sürüm bilgisi tespit ediliyor.", run_cmseek_engine),
     ("shodan", "Shodan", 45, "Hedef IP için açık servis ve CVE kayıtları kontrol ediliyor.", run_shodan_engine),
     ("observatory", "Observatory", 45, "HTTP güvenlik başlıkları ve sıkılaştırma puanı değerlendiriliyor.", run_observatory_engine),
     ("sslyze", "SSLyze", 60, "TLS/SSL sertifikası ve şifreleme protokolleri analiz ediliyor.", run_ssl_engine),
     ("nmap", "Nmap", 55, "Açık portlar, servis sürümleri ve eski protokoller (-T4) taranıyor.", run_nmap_engine),
 )
-
-VALID_ENGINE_KEYS = {stage[0] for stage in _ENGINE_STAGES}
 
 
 def _is_scan_cancelled(session: Session, scan: Scan) -> bool:
@@ -145,6 +144,7 @@ def _build_deduped_fallback(
     return {
         "security_score": score,
         "iso_27005_risk_level": risk_level,
+        "detected_stack": collect_detected_stack(engine_results),
         "executive_summary": (
             f"Yapay zekâ analiz aşaması tamamlanamadı ({reason}); "
             "çalışan motorların tekilleştirilmiş bulguları ve ISO/IEC 27005 tabanlı sabit skor aşağıda listelendi."
@@ -157,7 +157,7 @@ def _build_deduped_fallback(
 @celery_app.task(name="app.tasks.prepare_scan")
 def prepare_scan(
     scan_id: str,
-    selected_engines: list[str] | None = None,
+    _selected_engines: list[str] | None = None,
 ) -> None:
     engine_results: list[EngineResult] = []
     with SessionLocal() as session:
@@ -170,7 +170,7 @@ def prepare_scan(
         recipient = scan.notify_email
         scan.status = "running"
         scan.progress = 5
-        scan.message = "Tarama işi arka plan worker'ı tarafından alındı; denetim başlatılıyor."
+        scan.message = "Tarama işi arka plan worker'ı tarafından alındı; 11 motorlu tam denetim başlatılıyor."
         scan.updated_at = utc_now()
         session.commit()
 
@@ -183,6 +183,8 @@ def prepare_scan(
                 raise TargetPolicyError("Yerel laboratuvar modu etkin değil.")
             if scan.domain.hostname != target_hostname:
                 raise TargetPolicyError("Tarama hedefi doğrulanmış alan adı ile eşleşmiyor.")
+            if settings.domain_verification_required and not is_lab_target and scan.domain.verified_at is None:
+                raise TargetPolicyError("Alan adı sahipliği DNS TXT kaydı ile doğrulanmamış.")
 
             if _is_scan_cancelled(session, scan):
                 return
@@ -193,16 +195,7 @@ def prepare_scan(
             session.commit()
 
             report = check_lab_http_and_headers(allowed_target)
-
-            if selected_engines:
-                chosen_set = {k for k in selected_engines if k in VALID_ENGINE_KEYS}
-                active_stages = [s for s in _ENGINE_STAGES if s[0] in chosen_set]
-            else:
-                active_stages = list(_ENGINE_STAGES)
-
-            if not active_stages:
-                active_stages = list(_ENGINE_STAGES)
-
+            active_stages = list(_ENGINE_STAGES)
             total_stages = len(active_stages)
 
             for idx, (engine_key, label, timeout_sec, desc, run_engine) in enumerate(active_stages):
@@ -244,7 +237,7 @@ def prepare_scan(
 
             scan.progress = 96
             scan.message = (
-                f"Son Aşama — {settings.llm_provider.title()}, tekilleştirilmiş bulguları analiz edip rapor hazırlıyor."
+                f"Son Aşama — {settings.llm_provider.title()}, bulguları yanlış alarmlardan arındırıp kod çözümlü rapor hazırlıyor."
             )
             scan.updated_at = utc_now()
             session.commit()
@@ -289,7 +282,7 @@ def prepare_scan(
             session.add(ScanReport(scan_id=scan.id, results=report))
             scan.status = "completed"
             scan.progress = 100
-            scan.message = "Denetim tamamlandı: Tekilleştirilmiş Türkçe rapor ve ham motor çıktıları hazır."
+            scan.message = "Denetim tamamlandı: Kod çözümlü Türkçe PDF rapor ve ham motor çıktıları hazır."
             scan.updated_at = utc_now()
             session.commit()
 

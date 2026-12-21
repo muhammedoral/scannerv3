@@ -6,7 +6,7 @@ from pathlib import Path
 from app.engines.base import EngineFinding, EngineResult, EngineStatus, Severity, is_in_scope_url
 from app.target_policy import LAB_TARGET_URL, validate_allowed_target_url
 
-NUCLEI_PROCESS_TIMEOUT_SECONDS = 90
+NUCLEI_PROCESS_TIMEOUT_SECONDS = 100
 NUCLEI_MAX_OUTPUT_BYTES = 10_000_000
 NUCLEI_MAX_FINDINGS = 500
 
@@ -21,6 +21,9 @@ _FAST_TEMPLATE_SUBDIRS = (
     "http/exposures/configs",
     "http/exposures/files",
     "http/misconfiguration",
+    "http/cves/2025",
+    "http/cves/2024",
+    "http/cves/2023",
     "ssl",
 )
 
@@ -75,7 +78,7 @@ def _find_templates_root() -> Path | None:
 
 def _build_template_args(templates_root: Path | None) -> list[str]:
     if templates_root is None:
-        return ["-tags", "tech,misconfig,exposure,ssl,headers"]
+        return ["-tags", "tech,misconfig,exposure,cve,ssl,headers"]
 
     args: list[str] = []
     for rel in _FAST_TEMPLATE_SUBDIRS:
@@ -268,7 +271,7 @@ def run_nuclei_engine(target_url: str = LAB_TARGET_URL) -> EngineResult:
     msg = (
         f"Nuclei {NUCLEI_PROCESS_TIMEOUT_SECONDS} sn sınırına kadar {matches_found} eşleşme topladı (kısmi)."
         if timed_out
-        else f"Nuclei taramayı tamamladı ve {matches_found} eşleşme buldu."
+        else f"Nuclei (teknoloji, yapılandırma ve güncel CVE şablonları) {matches_found} eşleşme buldu."
     )
     return EngineResult(
         tool_name="nuclei",

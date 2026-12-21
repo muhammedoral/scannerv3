@@ -192,6 +192,7 @@ def _build_fpdf_turkish_pdf(
     security_score: int | None,
     risk_level: str | None,
     executive_summary: str | None,
+    detected_stack: Sequence[str],
     findings: Sequence[Mapping[str, object]],
     engines: Sequence[Mapping[str, object]],
 ) -> bytes | None:
@@ -260,6 +261,12 @@ def _build_fpdf_turkish_pdf(
         )
         pdf.set_font(family, "", 9)
         pdf.multi_cell(0, 5, clean(message))
+        if detected_stack:
+            pdf.multi_cell(
+                0,
+                5,
+                clean("Tespit Edilen Teknoloji Yığını: " + ", ".join(detected_stack[:10])),
+            )
         pdf.ln(3)
 
         if executive_summary:
@@ -273,7 +280,7 @@ def _build_fpdf_turkish_pdf(
         pdf.cell(
             0,
             7,
-            clean(f"TESPİT EDİLEN ZAFİYETLER ({len(findings)})"),
+            clean(f"TESPİT EDİLEN ZAFİYETLER VE ÇÖZÜM KODLARI ({len(findings)})"),
             new_x="LMARGIN",
             new_y="NEXT",
         )
@@ -289,6 +296,7 @@ def _build_fpdf_turkish_pdf(
                 loc = str(item.get("location", "-"))
                 desc = str(item.get("description", ""))
                 impact = str(item.get("impact", ""))
+                rem_code = str(item.get("remediation_code") or "").strip()
                 cia = (
                     f"Olasılık: {item.get('risk_likelihood', '-')} | "
                     f"İşleme: {item.get('risk_treatment', '-')} | "
@@ -309,7 +317,14 @@ def _build_fpdf_turkish_pdf(
                 if isinstance(raw_short, list) and raw_short:
                     actions_text = "; ".join(str(a) for a in raw_short[:4])
                     pdf.multi_cell(0, 5, clean(f"Kısa Vadeli Aksiyon: {actions_text}"))
-                pdf.ln(2)
+                if rem_code:
+                    pdf.set_font(family, "B", 8)
+                    pdf.cell(0, 5, clean("Önerilen Çözüm Kodu:"), new_x="LMARGIN", new_y="NEXT")
+                    pdf.set_fill_color(241, 245, 249)
+                    pdf.set_font("Courier", "", 8)
+                    pdf.multi_cell(0, 4, _to_ascii_safe(rem_code[:2000]), fill=True)
+                    pdf.set_font(family, "", 8)
+                pdf.ln(3)
 
         if engines:
             pdf.ln(2)
@@ -354,6 +369,7 @@ def _build_report_pdf_bytes(
     security_score: int | None,
     risk_level: str | None,
     executive_summary: str | None,
+    detected_stack: Sequence[str],
     findings: Sequence[Mapping[str, object]],
     engines: Sequence[Mapping[str, object]],
 ) -> bytes:
@@ -366,6 +382,7 @@ def _build_report_pdf_bytes(
         security_score=security_score,
         risk_level=risk_level,
         executive_summary=executive_summary,
+        detected_stack=detected_stack,
         findings=findings,
         engines=engines,
     )
@@ -384,14 +401,17 @@ def _build_report_pdf_bytes(
             True,
         ),
         (message, False),
-        ("", False),
     ]
+    if detected_stack:
+        lines.append(("Tespit Edilen Teknoloji Yigini: " + ", ".join(detected_stack[:10]), False))
+    lines.append(("", False))
+
     if executive_summary:
         lines.append(("YONETICI OZETI", True))
         lines.append((executive_summary, False))
         lines.append(("", False))
 
-    lines.append((f"TESPIT EDILEN ZAFIYETLER ({len(findings)})", True))
+    lines.append((f"TESPIT EDILEN ZAFIYETLER VE COZUM KODLARI ({len(findings)})", True))
     if not findings:
         lines.append(("Raporlanan zafiyet bulgusu bulunmamaktadir.", False))
     else:
@@ -426,6 +446,11 @@ def _build_report_pdf_bytes(
                 lines.append(
                     ("Kisa Vadeli Aksiyon: " + "; ".join(str(a) for a in raw_short[:4]), False)
                 )
+            rem_code = str(item.get("remediation_code") or "").strip()
+            if rem_code:
+                lines.append(("Onerilen Cozum Kodu:", True))
+                for code_line in rem_code[:2000].splitlines():
+                    lines.append((f"  {code_line}", False))
             lines.append(("", False))
 
     if engines:
@@ -669,6 +694,11 @@ def send_scan_notification(
     if not findings_list and isinstance(raw_findings, list):
         findings_list = [f for f in raw_findings if isinstance(f, Mapping)]
 
+    stack_list: list[str] = []
+    raw_stack = report_data.get("detected_stack") if report_data else None
+    if isinstance(raw_stack, list):
+        stack_list = [str(item) for item in raw_stack if isinstance(item, str) and item.strip()]
+
     attachments: list[tuple[str, str, str, bytes]] = []
     total_attached_size = 0
 
@@ -682,6 +712,7 @@ def send_scan_notification(
             security_score=security_score,
             risk_level=risk_level,
             executive_summary=executive_summary,
+            detected_stack=stack_list,
             findings=findings_list,
             engines=engines_list,
         )

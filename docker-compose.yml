@@ -44,6 +44,7 @@ services:
     restart: unless-stopped
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     environment:
+      DOMAIN_VERIFICATION_REQUIRED: ${DOMAIN_VERIFICATION_REQUIRED:-true}
       DATABASE_URL: postgresql+psycopg://scanner:${POSTGRES_PASSWORD:-guclu-db-sifresi}@db:5432/scanner
       REDIS_URL: redis://redis:6379/0
       FRONTEND_ORIGIN: "*"
@@ -109,6 +110,7 @@ services:
     restart: unless-stopped
     command: celery -A app.worker.celery_app worker --loglevel=INFO --concurrency=1
     environment:
+      DOMAIN_VERIFICATION_REQUIRED: ${DOMAIN_VERIFICATION_REQUIRED:-true}
       DATABASE_URL: postgresql+psycopg://scanner:${POSTGRES_PASSWORD:-guclu-db-sifresi}@db:5432/scanner
       REDIS_URL: redis://redis:6379/0
       ALLOWED_TARGETS: ""
