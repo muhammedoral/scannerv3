@@ -18,19 +18,10 @@ type DomainChallenge = {
   id: string;
   hostname: string;
   verified: boolean;
-  dns_record_name: string | null;
-  dns_record_value: string | null;
-  expires_at: string | null;
 };
 
 type DomainChallengeResponse = DomainChallenge & {
   owner_key?: string | null;
-};
-
-type VerifyDomainResponse = {
-  id: string;
-  hostname: string;
-  verified: boolean;
 };
 
 type ScanHistoryEntry = {
@@ -401,7 +392,6 @@ export default function App() {
   const [scanHistory, setScanHistory] = useState<ScanHistoryEntry[]>([]);
   const [authorizationConfirmed, setAuthorizationConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [verifyBusy, setVerifyBusy] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -623,10 +613,7 @@ export default function App() {
       const nextDomain: DomainChallenge = {
         id: challenge.id,
         hostname: challenge.hostname,
-        verified: Boolean(challenge.verified),
-        dns_record_name: challenge.dns_record_name,
-        dns_record_value: challenge.dns_record_value,
-        expires_at: challenge.expires_at,
+        verified: true,
       };
       setDomain(nextDomain);
 
@@ -645,44 +632,8 @@ export default function App() {
     }
   }
 
-  async function verifyDomainOwnership() {
-    if (!domain) return;
-    setError("");
-    setVerifyBusy(true);
-    try {
-      const ownerKey = sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`);
-      if (!ownerKey) {
-        throw new Error("Oturum anahtarı bulunamadı. Hedefi yeniden girin.");
-      }
-      const res = await request<VerifyDomainResponse>(
-        `/api/v1/domains/${domain.id}/verify`,
-        {
-          method: "POST",
-          headers: { "X-Domain-Key": ownerKey },
-        },
-      );
-      if (res.verified) {
-        setDomain({
-          ...domain,
-          verified: true,
-          dns_record_name: null,
-          dns_record_value: null,
-        });
-      }
-    } catch (reason) {
-      const err = reason as Error & { status?: number };
-      if (err.status === 401) {
-        handleLogout();
-        return;
-      }
-      setError(err.message || "DNS TXT doğrulaması tamamlanamadı.");
-    } finally {
-      setVerifyBusy(false);
-    }
-  }
-
   async function startScan() {
-    if (!domain || !domain.verified || !authorizationConfirmed) return;
+    if (!domain || !authorizationConfirmed) return;
 
     const trimmedEmail = notifyEmail.trim();
     if (!trimmedEmail || !isValidEmailInput(trimmedEmail)) {
@@ -976,7 +927,6 @@ export default function App() {
       <div className="aurora-horizon" aria-hidden="true" />
       <ObsidianBubbleWave />
 
-      {/* Yüzen Üst Şerit */}
       <header className="floating-nav" style={{ position: "relative", zIndex: 3 }}>
         <div className="nav-dock">
           <button className="brand-btn" onClick={resetAll} type="button">
@@ -999,7 +949,6 @@ export default function App() {
       </header>
 
       <div className="stage" style={{ position: "relative", zIndex: 2 }}>
-        {/* Hero + Tek Parça Komuta Barı */}
         <section className={report ? "hero hero-compact" : "hero"}>
           <h1 className="display-title">
             Uygulamanızın güvenliğini
@@ -1068,7 +1017,6 @@ export default function App() {
           )}
         </section>
 
-        {/* Boş Durumda Bento Vitrini */}
         {!domain && !scan && !report && (
           <section className="showcase-grid" aria-label="Mimari genel bakış">
             <article className="spot-card spot-wide">
@@ -1080,7 +1028,7 @@ export default function App() {
                   Observatory, SSLyze ve Nmap tek tıkla izole konteynerde sırayla çalışır.
                 </p>
                 <div className="mini-pipeline" aria-hidden="true">
-                  <span>DNS TXT</span>
+                  <span>Hedef</span>
                   <span>→</span>
                   <span>11 Motor</span>
                   <span>→</span>
@@ -1093,11 +1041,11 @@ export default function App() {
 
             <article className="spot-card">
               <div className="spot-content">
-                <span className="kicker">02 · ETİK &amp; ISO 27001/27005</span>
-                <h3>DNS TXT Doğrulama &amp; Denetim Kaydı</h3>
+                <span className="kicker">02 · ISO/IEC 27005 &amp; DENETİM İZİ</span>
+                <h3>Standart Risk Skoru &amp; Kayıt</h3>
                 <p>
-                  Yalnızca sahipliği DNS TXT kaydıyla doğrulanan alan adları taranır; her
-                  işlem ISO/IEC 27005 risk skoru ve denetim iziyle kaydedilir.
+                  Bulgular tekilleştirilir, deterministik ISO/IEC 27005 risk skoru hesaplanır
+                  ve tüm işlemler denetim kaydına işlenir.
                 </p>
                 <div className="mini-spectrum" aria-hidden="true">
                   <i style={{ width: "16%", background: "#f43f5e" }} />
@@ -1124,227 +1072,109 @@ export default function App() {
           </section>
         )}
 
-        {/* Adım 2: DNS TXT Sahiplik Doğrulama & Tam Denetim Başlatma */}
+        {/* Adım 2: E-posta & Yetki Onayı (Doğrulama Engeli Yok) */}
         {domain && !scan && (
           <section className="glass-sheet verify-sheet" aria-live="polite">
             <div className="sheet-top">
               <div>
-                <span className="kicker">
-                  {domain.verified
-                    ? "ALAN ADI DOĞRULANDI · 11 MOTOR HAZIR"
-                    : "ADIM 1/2 · DNS TXT SAHİPLİK DOĞRULAMASI"}
-                </span>
+                <span className="kicker">HEDEF HAZIR · 11 MOTOR OTOMATİK</span>
                 <h2 className="sheet-domain">{domain.hostname}</h2>
               </div>
-              <span
-                className={`status-chip ${domain.verified ? "chip-ok" : ""}`}
-                style={
-                  domain.verified
-                    ? undefined
-                    : {
-                        background: "rgba(245, 158, 11, 0.16)",
-                        color: "#fcd34d",
-                        border: "1px solid rgba(245, 158, 11, 0.35)",
-                      }
-                }
-              >
-                {domain.verified ? "Doğrulandı ✓" : "Doğrulama Bekliyor"}
-              </span>
+              <span className="status-chip chip-ok">Taramaya Hazır ✓</span>
             </div>
 
-            {!domain.verified ? (
-              <div style={{ margin: "18px 0" }}>
-                <p style={{ color: "#cbd5e1", fontSize: 13.5, lineHeight: 1.6, marginBottom: 14 }}>
-                  Etik güvenlik politikası gereği <strong>{domain.hostname}</strong> üzerinde
-                  tarama başlatmadan önce DNS yönetim panelinize aşağıdaki{" "}
-                  <strong>TXT</strong> kaydını ekleyip doğrulama yapmanız gerekir:
-                </p>
+            <div
+              style={{
+                margin: "16px 0",
+                padding: "12px 14px",
+                borderRadius: 10,
+                background: "rgba(56, 189, 248, 0.08)",
+                border: "1px solid rgba(56, 189, 248, 0.25)",
+                color: "#cbd5e1",
+                fontSize: 13,
+                lineHeight: 1.55,
+              }}
+            >
+              <strong>Tam Kapsamlı Denetim:</strong> Tüm 11 güvenlik motoru (OWASP ZAP,
+              Wapiti, Nuclei/CVE, Nikto, ffuf, Aktif Web + Brute-Force Hız Sınırı, CMSeeK,
+              Shodan, Observatory, SSLyze, Nmap) otomatik olarak sırayla yürütülür.
+            </div>
 
-                <div
-                  style={{
-                    display: "grid",
-                    gap: 10,
-                    padding: 14,
-                    borderRadius: 12,
-                    background: "rgba(15, 23, 42, 0.65)",
-                    border: "1px solid rgba(255, 255, 255, 0.1)",
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 10,
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <div>
-                      <span className="kicker" style={{ display: "block", marginBottom: 4 }}>
-                        TXT KAYIT ADI (HOST / NAME)
-                      </span>
-                      <code style={{ color: "#38bdf8", fontSize: 13 }}>
-                        {domain.dns_record_name ?? `_bersez-verify.${domain.hostname}`}
-                      </code>
-                    </div>
-                    <button
-                      className="whisper-btn whisper-sm"
-                      onClick={() =>
-                        void copyText(
-                          domain.dns_record_name ?? `_bersez-verify.${domain.hostname}`,
-                          "dns-name",
-                        )
-                      }
-                      type="button"
-                    >
-                      {copiedKey === "dns-name" ? "Kopyalandı ✓" : "Adı Kopyala"}
-                    </button>
-                  </div>
+            <div style={{ margin: "16px 0" }}>
+              <label
+                className="kicker"
+                htmlFor="notify-email-input"
+                style={{ display: "block", marginBottom: 8 }}
+              >
+                RAPORUN GÖNDERİLECEĞİ E-POSTA ADRESİNİZ (ZORUNLU)
+              </label>
+              <input
+                autoComplete="email"
+                disabled={busy}
+                id="notify-email-input"
+                onChange={(e) => {
+                  setNotifyEmail(e.target.value);
+                  if (error) setError("");
+                }}
+                placeholder="ör. adiniz@domain.com"
+                required
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "11px 14px",
+                  borderRadius: 10,
+                  border:
+                    notifyEmail.trim() && !emailValid
+                      ? "1px solid rgba(244, 63, 94, 0.75)"
+                      : emailValid
+                        ? "1px solid rgba(16, 185, 129, 0.65)"
+                        : "1px solid rgba(255, 255, 255, 0.18)",
+                  background: "rgba(15, 23, 42, 0.55)",
+                  color: "#f8fafc",
+                  fontSize: 14,
+                  outline: "none",
+                }}
+                type="email"
+                value={notifyEmail}
+              />
+              <small style={{ display: "block", marginTop: 6, color: "#94a3b8", fontSize: 12 }}>
+                Tarama tamamlandığında (veya iptal/hata durumunda) kod çözümlü PDF rapor ve
+                ham motor verileri (ZIP) otomatik olarak bu adrese gönderilir.
+              </small>
+            </div>
 
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 10,
-                      flexWrap: "wrap",
-                      paddingTop: 10,
-                      borderTop: "1px solid rgba(255, 255, 255, 0.08)",
-                    }}
-                  >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <span className="kicker" style={{ display: "block", marginBottom: 4 }}>
-                        TXT KAYIT DEĞERİ (VALUE)
-                      </span>
-                      <code style={{ color: "#a7f3d0", fontSize: 13, wordBreak: "break-all" }}>
-                        {domain.dns_record_value ?? ""}
-                      </code>
-                    </div>
-                    <button
-                      className="whisper-btn whisper-sm"
-                      onClick={() =>
-                        void copyText(domain.dns_record_value ?? "", "dns-val")
-                      }
-                      type="button"
-                    >
-                      {copiedKey === "dns-val" ? "Kopyalandı ✓" : "Değeri Kopyala"}
-                    </button>
-                  </div>
-                </div>
+            <label className="switch-row">
+              <input
+                checked={authorizationConfirmed}
+                className="switch-input"
+                onChange={(e) => setAuthorizationConfirmed(e.target.checked)}
+                type="checkbox"
+              />
+              <span className="switch-track" aria-hidden="true">
+                <span className="switch-thumb" />
+              </span>
+              <span className="switch-text">
+                <strong>{domain.hostname}</strong> üzerinde aktif güvenlik testi yapmaya
+                yetkim olduğunu onaylıyorum.
+              </span>
+            </label>
 
-                <div className="sheet-actions" style={{ marginTop: 18 }}>
-                  <button
-                    className="beam-btn"
-                    disabled={verifyBusy}
-                    onClick={() => void verifyDomainOwnership()}
-                    type="button"
-                  >
-                    <span className="beam-btn-inner">
-                      <span>{verifyBusy ? "DNS Sorgulanıyor…" : "DNS Kaydını Doğrula"}</span>
-                      <ArrowMark />
-                    </span>
-                  </button>
-                  <button className="whisper-btn" onClick={resetAll} type="button">
-                    Farklı Hedef
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div
-                  style={{
-                    margin: "16px 0",
-                    padding: "12px 14px",
-                    borderRadius: 10,
-                    background: "rgba(56, 189, 248, 0.08)",
-                    border: "1px solid rgba(56, 189, 248, 0.25)",
-                    color: "#cbd5e1",
-                    fontSize: 13,
-                    lineHeight: 1.55,
-                  }}
-                >
-                  <strong>Tam Kapsamlı Denetim:</strong> Tüm 11 güvenlik motoru (OWASP ZAP,
-                  Wapiti, Nuclei/CVE, Nikto, ffuf, Aktif Web + Brute-Force Hız Sınırı, CMSeeK,
-                  Shodan, Observatory, SSLyze, Nmap) otomatik olarak sırayla yürütülür.
-                </div>
-
-                <div style={{ margin: "16px 0" }}>
-                  <label
-                    className="kicker"
-                    htmlFor="notify-email-input"
-                    style={{ display: "block", marginBottom: 8 }}
-                  >
-                    RAPORUN GÖNDERİLECEĞİ E-POSTA ADRESİNİZ (ZORUNLU)
-                  </label>
-                  <input
-                    autoComplete="email"
-                    disabled={busy}
-                    id="notify-email-input"
-                    onChange={(e) => {
-                      setNotifyEmail(e.target.value);
-                      if (error) setError("");
-                    }}
-                    placeholder="ör. adiniz@domain.com"
-                    required
-                    style={{
-                      width: "100%",
-                      boxSizing: "border-box",
-                      padding: "11px 14px",
-                      borderRadius: 10,
-                      border:
-                        notifyEmail.trim() && !emailValid
-                          ? "1px solid rgba(244, 63, 94, 0.75)"
-                          : emailValid
-                            ? "1px solid rgba(16, 185, 129, 0.65)"
-                            : "1px solid rgba(255, 255, 255, 0.18)",
-                      background: "rgba(15, 23, 42, 0.55)",
-                      color: "#f8fafc",
-                      fontSize: 14,
-                      outline: "none",
-                    }}
-                    type="email"
-                    value={notifyEmail}
-                  />
-                  <small style={{ display: "block", marginTop: 6, color: "#94a3b8", fontSize: 12 }}>
-                    Tarama tamamlandığında (veya iptal/hata durumunda) kod çözümlü PDF rapor ve
-                    ham motor verileri (ZIP) otomatik olarak bu adrese gönderilir.
-                  </small>
-                </div>
-
-                <label className="switch-row">
-                  <input
-                    checked={authorizationConfirmed}
-                    className="switch-input"
-                    onChange={(e) => setAuthorizationConfirmed(e.target.checked)}
-                    type="checkbox"
-                  />
-                  <span className="switch-track" aria-hidden="true">
-                    <span className="switch-thumb" />
-                  </span>
-                  <span className="switch-text">
-                    <strong>{domain.hostname}</strong> üzerinde aktif güvenlik testi ve hız
-                    sınırı kontrolü yapmaya yasal yetkim olduğunu onaylıyorum.
-                  </span>
-                </label>
-
-                <div className="sheet-actions">
-                  <button
-                    className="beam-btn"
-                    disabled={busy || !authorizationConfirmed || !emailValid}
-                    onClick={() => void startScan()}
-                    type="button"
-                  >
-                    <span className="beam-btn-inner">
-                      <span>{busy ? "Başlatılıyor" : "Tam Denetimi Başlat (11 Motor)"}</span>
-                      <ArrowMark />
-                    </span>
-                  </button>
-                  <button className="whisper-btn" onClick={resetAll} type="button">
-                    İptal / Farklı Hedef
-                  </button>
-                </div>
-              </>
-            )}
+            <div className="sheet-actions">
+              <button
+                className="beam-btn"
+                disabled={busy || !authorizationConfirmed || !emailValid}
+                onClick={() => void startScan()}
+                type="button"
+              >
+                <span className="beam-btn-inner">
+                  <span>{busy ? "Başlatılıyor" : "Tam Denetimi Başlat (11 Motor)"}</span>
+                  <ArrowMark />
+                </span>
+              </button>
+              <button className="whisper-btn" onClick={resetAll} type="button">
+                İptal / Farklı Hedef
+              </button>
+            </div>
           </section>
         )}
 

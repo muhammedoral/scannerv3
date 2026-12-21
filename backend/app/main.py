@@ -19,13 +19,7 @@ from sqlalchemy.orm import Session
 from app.audit_log import record_audit_event
 from app.config import settings
 from app.database import Base, SessionLocal, engine, get_db
-from app.domain_verification import (
-    DNS_RECORD_PREFIX,
-    check_dns_txt_ownership,
-    issue_dns_challenge,
-    issue_owner_key,
-    owner_key_matches,
-)
+from app.domain_verification import issue_owner_key, owner_key_matches
 from app.models import AuditLog, Domain, DomainAccess, Scan, ScanReport
 from app.notifier import normalize_email, send_scan_notification
 from app.rate_limits import (
@@ -56,7 +50,6 @@ from app.worker import celery_app
 
 AUDIT_JSONL_PATH = Path("/app/logs/audit.jsonl")
 STALE_SCAN_MINUTES = 15
-DNS_CHALLENGE_TTL_HOURS = 24
 
 
 class ScanCreatePayload(ScanCreateRequest):
@@ -123,8 +116,6 @@ def _create_domain_challenge_record(
     hostname: str,
     owner_key: str | None,
     db: Session,
-    *,
-    require_dns: bool,
 ) -> DomainChallengeResponse:
     now = datetime.now(timezone.utc)
     domain = db.scalar(select(Domain).where(Domain.hostname == hostname))
@@ -132,10 +123,14 @@ def _create_domain_challenge_record(
         domain = Domain(
             id=str(uuid4()),
             hostname=hostname,
-            verified_at=None if require_dns else now,
+            verified_at=now,
         )
         db.add(domain)
         db.flush()
+    else:
+        domain.verified_at = domain.verified_at or now
+        domain.verification_token_hash = None
+        domain.challenge_expires_at = None
 
     access = db.get(DomainAccess, domain.id)
     if access is None:
@@ -143,55 +138,16 @@ def _create_domain_challenge_record(
         db.add(access)
         db.flush()
 
-    key_matches = owner_key_matches(owner_key, access.owner_key_hash)
-
-    # DNS doğrulaması kapalıysa (veya lab hedefiyse) doğrudan onayla
-    if not require_dns:
-        domain.verified_at = domain.verified_at or now
-        domain.verification_token_hash = None
-        domain.challenge_expires_at = None
-        if not key_matches:
-            owner_key, owner_key_hash = issue_owner_key()
-            access.owner_key_hash = owner_key_hash
-            access.pending_owner_key_hash = None
-        db.commit()
-        return DomainChallengeResponse(
-            id=domain.id,
-            hostname=domain.hostname,
-            verified=True,
-            owner_key=owner_key,
-        )
-
-    # Aynı sahip anahtarıyla daha önce DNS doğrulaması yapılmışsa tekrar sorma
-    if domain.verified_at is not None and key_matches:
-        db.commit()
-        return DomainChallengeResponse(
-            id=domain.id,
-            hostname=domain.hostname,
-            verified=True,
-            owner_key=owner_key,
-        )
-
-    # Yeni veya farklı oturum için DNS TXT sahiplik challenge'ı üret
-    if not key_matches:
+    if not owner_key_matches(owner_key, access.owner_key_hash):
         owner_key, owner_key_hash = issue_owner_key()
         access.owner_key_hash = owner_key_hash
         access.pending_owner_key_hash = None
 
-    record_name, token_value, token_hash = issue_dns_challenge(hostname)
-    expires_at = now + timedelta(hours=DNS_CHALLENGE_TTL_HOURS)
-    domain.verified_at = None
-    domain.verification_token_hash = token_hash
-    domain.challenge_expires_at = expires_at
     db.commit()
-
     return DomainChallengeResponse(
         id=domain.id,
         hostname=domain.hostname,
-        verified=False,
-        dns_record_name=record_name,
-        dns_record_value=token_value,
-        expires_at=expires_at,
+        verified=True,
         owner_key=owner_key,
     )
 
@@ -206,7 +162,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="BERSEZ API", version="1.4.0", lifespan=lifespan)
+app = FastAPI(title="BERSEZ API", version="1.4.2", lifespan=lifespan)
 
 _allowed_origins = [
     origin.strip()
@@ -323,13 +279,7 @@ def create_domain_challenge(
             ("challenge-host", hostname, 100, 3600),
         )
     )
-    require_dns = settings.domain_verification_required and not is_lab_target_url(target_url)
-    challenge = _create_domain_challenge_record(
-        hostname,
-        request.owner_key,
-        db,
-        require_dns=require_dns,
-    )
+    challenge = _create_domain_challenge_record(hostname, request.owner_key, db)
     record_audit_event(
         db,
         request=http_request,
@@ -337,11 +287,7 @@ def create_domain_challenge(
         action="challenge_created",
         outcome="allowed",
         hostname=hostname,
-        detail=(
-            "DNS TXT sahiplik doğrulama kaydı oluşturuldu."
-            if not challenge.verified
-            else "Doğrulanmış hedef oturumu hazırlandı."
-        ),
+        detail="Hedef oturumu doğrudan taramaya hazırlandı.",
         jsonl_path=AUDIT_JSONL_PATH,
     )
     db.commit()
@@ -374,12 +320,7 @@ def create_lab_challenge(
             ("lab-challenge-target", LAB_TARGET_HOSTNAME, 100, 3600),
         )
     )
-    challenge = _create_domain_challenge_record(
-        LAB_TARGET_HOSTNAME,
-        lab_request.owner_key,
-        db,
-        require_dns=False,
-    )
+    challenge = _create_domain_challenge_record(LAB_TARGET_HOSTNAME, lab_request.owner_key, db)
     record_audit_event(
         db,
         request=http_request,
@@ -407,10 +348,10 @@ def verify_domain(
 ) -> VerifyDomainResponse:
     domain = db.get(Domain, domain_id)
     if domain is None:
-        raise HTTPException(status_code=404, detail="Alan adı doğrulama kaydı bulunamadı.")
+        raise HTTPException(status_code=404, detail="Alan adı kaydı bulunamadı.")
 
     try:
-        target_url, _ = resolve_scan_target(
+        resolve_scan_target(
             domain.hostname,
             lab_mode_enabled=settings.lab_mode_enabled,
         )
@@ -421,54 +362,10 @@ def verify_domain(
     if access is None or not owner_key_matches(x_domain_key, access.owner_key_hash):
         raise HTTPException(status_code=403, detail="Alan adı erişim anahtarı geçersiz.")
 
-    enforce_rate_limits(
-        (
-            ("verify-ip", request_ip(http_request), 200, 3600),
-            ("verify-domain", domain.id, 100, 3600),
-        )
-    )
-
-    if domain.verified_at is not None:
-        return VerifyDomainResponse(id=domain.id, hostname=domain.hostname, verified=True)
-
-    require_dns = settings.domain_verification_required and not is_lab_target_url(target_url)
-    if require_dns:
-        now = datetime.now(timezone.utc)
-        if domain.challenge_expires_at is not None:
-            exp = (
-                domain.challenge_expires_at
-                if domain.challenge_expires_at.tzinfo is not None
-                else domain.challenge_expires_at.replace(tzinfo=timezone.utc)
-            )
-            if exp < now:
-                raise HTTPException(
-                    status_code=400,
-                    detail="DNS doğrulama kodunun süresi doldu. Hedefi yeniden hazırlayıp yeni TXT kaydı alın.",
-                )
-
-        if not check_dns_txt_ownership(domain.hostname, domain.verification_token_hash):
-            record_audit_event(
-                db,
-                request=http_request,
-                actor_token=admin_key,
-                action="domain_verify_failed",
-                outcome="blocked",
-                hostname=domain.hostname,
-                detail="DNS TXT kaydı eşleşmedi veya henüz yayılmadı.",
-                jsonl_path=AUDIT_JSONL_PATH,
-            )
-            db.commit()
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"'{DNS_RECORD_PREFIX}.{domain.hostname}' için beklenen TXT kaydı bulunamadı. "
-                    "DNS panelinizden kaydı ekleyip yayılması için 1–2 dakika bekledikten sonra tekrar deneyin."
-                ),
-            )
-
-    domain.verified_at = datetime.now(timezone.utc)
-    domain.verification_token_hash = None
-    domain.challenge_expires_at = None
+    if domain.verified_at is None:
+        domain.verified_at = datetime.now(timezone.utc)
+        domain.verification_token_hash = None
+        domain.challenge_expires_at = None
 
     record_audit_event(
         db,
@@ -477,11 +374,7 @@ def verify_domain(
         action="domain_verified",
         outcome="allowed",
         hostname=domain.hostname,
-        detail=(
-            "Alan adı sahipliği DNS TXT kaydı ile doğrulandı."
-            if require_dns
-            else "Alan adı doğrulaması politikaya göre onaylandı."
-        ),
+        detail="Alan adı tarama için onaylandı.",
         jsonl_path=AUDIT_JSONL_PATH,
     )
     db.commit()
@@ -605,13 +498,7 @@ def create_scan(
     except TargetPolicyError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-    require_dns = settings.domain_verification_required and not is_lab_target_url(target_url)
-    if require_dns and domain.verified_at is None:
-        raise HTTPException(
-            status_code=403,
-            detail="Tarama başlatmadan önce DNS TXT kaydı ile alan adı sahipliğini doğrulamalısınız.",
-        )
-    if not require_dns and domain.verified_at is None:
+    if domain.verified_at is None:
         domain.verified_at = datetime.now(timezone.utc)
 
     _cleanup_stale_scans(db, domain.id)

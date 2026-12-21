@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     default_target_scheme: str = "https"
     passive_check_timeout_seconds: float = 10.0
     lab_mode_enabled: bool = False
-    domain_verification_required: bool = True
+    domain_verification_required: bool = False
     rate_limits_enabled: bool = False
     daily_scan_limit: int = 1000
     lab_zap_api_url: str = "http://zap:8080"
@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     admin_access_key: SecretStr | None = None
 
-    # Gönderici SMTP ayarları (alıcı adres her taramada kullanıcıdan zorunlu alınır)
     smtp_enabled: bool = False
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 587
