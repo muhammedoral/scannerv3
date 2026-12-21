@@ -2,6 +2,7 @@ import json
 import math
 import os
 import re
+import time
 from collections.abc import Mapping, Sequence
 from typing import Literal
 from urllib.error import HTTPError, URLError
@@ -17,6 +18,11 @@ from app.schemas import AIAnalysisResult
 GEMINI_REQUEST_TIMEOUT_SECONDS = 90
 GEMINI_MAX_REQUEST_BYTES = 1_000_000
 GEMINI_MAX_RESPONSE_BYTES = 1_500_000
+
+_FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+)
 
 SeverityLiteral = Literal["info", "low", "medium", "high", "critical", "unknown"]
 
@@ -494,9 +500,12 @@ def _prompt(summary_json: str, target_url: str | None = None) -> str:
         "or contradictory low-evidence alerts). If any likely false positives were filtered out, briefly note it in executive_summary. "
         "CONSISTENCY RULE: Keep the exact severity provided in INPUT_JSON for every confirmed finding. "
         "NEVER return duplicate findings for the same missing HTTP header or same issue. "
-        "Write 100% of titles, descriptions, threat_scenario, impact, business_continuity_impact, "
-        "risk_rationale, short_term_actions, long_term_actions, finding_locations_summary, and "
-        "executive_summary in clear, natural, professional TURKISH. "
+        "TURKISH TECHNICAL TRANSLATION RULE: Translate 100% of titles, descriptions, threat_scenario, impact, "
+        "business_continuity_impact, risk_rationale, short_term_actions, long_term_actions, finding_locations_summary, "
+        "and executive_summary into clear, professional technical TURKISH. "
+        "DO NOT translate or distort standard cybersecurity/web terms, header names, protocols, or directives — "
+        "keep terms such as CSP, unsafe-inline, XSS, SQLi, HSTS, TLS, SSL, WAF, SAN, CORS, COEP, COOP, CORP, "
+        "Cache-Control, Set-Cookie, HttpOnly, SameSite, SRI, CVE, SPA, HTTP 200/301/404, and OWASP intact inside natural Turkish sentences. "
         "Mention all tools listed in detected_by inside the description when multiple engines saw it. "
         "For each finding, set source_tool to the exact tool_name string from INPUT_JSON "
         '(for example "fuzz", never "ffuf"). '
@@ -537,10 +546,6 @@ def _response_text(response_data: object) -> str:
 
 
 def _call_gemini(summary_json: str, api_key: str, target_url: str | None = None) -> str:
-    api_url = (
-        "https://generativelanguage.googleapis.com/v1beta/"
-        f"models/{settings.gemini_model}:generateContent"
-    )
     request_body = json.dumps(
         {
             "contents": [{"parts": [{"text": _prompt(summary_json, target_url)}]}],
@@ -561,54 +566,76 @@ def _call_gemini(summary_json: str, api_key: str, target_url: str | None = None)
             "Motor bulgularının özet JSON boyutu Gemini istek sınırını aşıyor; rapor gönderilmedi."
         )
 
-    request = Request(
-        api_url,
-        data=request_body,
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "x-goog-api-key": api_key,
-        },
-        method="POST",
-    )
-    try:
-        with urlopen(request, timeout=GEMINI_REQUEST_TIMEOUT_SECONDS) as response:
-            response_body = response.read(GEMINI_MAX_RESPONSE_BYTES + 1)
-    except HTTPError as exc:
-        try:
-            error_response: object = json.loads(exc.read(4_096))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            error_response = None
-        error_status = None
-        error_msg = None
-        if isinstance(error_response, dict):
-            error_detail = error_response.get("error")
-            if isinstance(error_detail, dict):
-                if isinstance(error_detail.get("status"), str):
-                    error_status = error_detail["status"]
-                if isinstance(error_detail.get("message"), str):
-                    error_msg = error_detail["message"][:250]
+    models_to_try: list[str] = [settings.gemini_model]
+    for fallback_model in _FALLBACK_GEMINI_MODELS:
+        if fallback_model not in models_to_try:
+            models_to_try.append(fallback_model)
 
-        if exc.code == 429 or error_status == "RESOURCE_EXHAUSTED":
-            message = "Gemini API kota veya hız sınırına ulaştı."
-        elif exc.code in {401, 403}:
-            message = "Gemini API kimlik doğrulaması başarısız oldu."
-        elif exc.code >= 500:
-            message = f"Gemini API hizmeti geçici olarak kullanılamıyor (HTTP {exc.code})."
-        else:
-            detail = f" ({error_msg})" if error_msg else ""
-            message = f"Gemini API isteği reddetti (HTTP {exc.code}){detail}."
-        raise GeminiAnalysisError(message) from None
-    except (URLError, TimeoutError, OSError) as exc:
-        raise GeminiAnalysisError("Gemini API'ye bağlanılamadı veya zaman aşımına uğradı.") from exc
+    last_error_message = "Gemini API hizmeti geçici olarak kullanılamıyor."
 
-    if len(response_body) > GEMINI_MAX_RESPONSE_BYTES:
-        raise GeminiAnalysisError("Gemini API yanıtı izin verilen boyut sınırını aştı.")
-    try:
-        response_data: object = json.loads(response_body)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise GeminiAnalysisError("Gemini API geçerli JSON yanıtı döndürmedi.") from exc
-    return _response_text(response_data)
+    for model_name in models_to_try:
+        api_url = (
+            "https://generativelanguage.googleapis.com/v1beta/"
+            f"models/{model_name}:generateContent"
+        )
+        for attempt in range(2):
+            request = Request(
+                api_url,
+                data=request_body,
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "x-goog-api-key": api_key,
+                },
+                method="POST",
+            )
+            try:
+                with urlopen(request, timeout=GEMINI_REQUEST_TIMEOUT_SECONDS) as response:
+                    response_body = response.read(GEMINI_MAX_RESPONSE_BYTES + 1)
+                if len(response_body) > GEMINI_MAX_RESPONSE_BYTES:
+                    raise GeminiAnalysisError("Gemini API yanıtı izin verilen boyut sınırını aştı.")
+                try:
+                    response_data: object = json.loads(response_body)
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise GeminiAnalysisError("Gemini API geçerli JSON yanıtı döndürmedi.") from exc
+                return _response_text(response_data)
+            except HTTPError as exc:
+                try:
+                    error_response: object = json.loads(exc.read(4_096))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                    error_response = None
+                error_status = None
+                error_msg = None
+                if isinstance(error_response, dict):
+                    error_detail = error_response.get("error")
+                    if isinstance(error_detail, dict):
+                        if isinstance(error_detail.get("status"), str):
+                            error_status = error_detail["status"]
+                        if isinstance(error_detail.get("message"), str):
+                            error_msg = error_detail["message"][:250]
+
+                if exc.code in {401, 403}:
+                    raise GeminiAnalysisError("Gemini API kimlik doğrulaması başarısız oldu.") from None
+                if exc.code == 404:
+                    last_error_message = f"Gemini modeli bulunamadı ({model_name})."
+                    break
+                if exc.code == 429 or error_status == "RESOURCE_EXHAUSTED":
+                    last_error_message = "Gemini API kota veya hız sınırına ulaştı."
+                elif exc.code >= 500:
+                    last_error_message = f"Gemini API hizmeti geçici olarak kullanılamıyor (HTTP {exc.code})."
+                else:
+                    detail = f" ({error_msg})" if error_msg else ""
+                    last_error_message = f"Gemini API isteği reddetti (HTTP {exc.code}){detail}."
+                    break
+
+                if attempt == 0:
+                    time.sleep(2.5)
+            except (URLError, TimeoutError, OSError):
+                last_error_message = "Gemini API'ye bağlanılamadı veya zaman aşımına uğradı."
+                if attempt == 0:
+                    time.sleep(2.0)
+
+    raise GeminiAnalysisError(last_error_message)
 
 
 def analyze_engine_results(
