@@ -11,7 +11,6 @@ from app.database import SessionLocal
 from app.engines.active_web_engine import run_active_web_engine
 from app.engines.base import EngineResult
 from app.engines.cmseek_engine import run_cmseek_engine
-from app.engines.cve_engine import run_live_cve_engine
 from app.engines.fuzz_engine import run_fuzz_engine
 from app.engines.nikto_engine import run_nikto_engine
 from app.engines.nmap_engine import run_nmap_engine
@@ -24,7 +23,7 @@ from app.engines.zap_engine import run_zap_engine
 from app.gemini_analysis import (
     GeminiAnalysisError,
     analyze_engine_results,
-    canonical_finding_key,
+    canonical_finding_meta,
     collect_detected_stack,
     compute_iso27005_score,
 )
@@ -46,15 +45,13 @@ _ENGINE_STAGES: tuple[tuple[str, str, int, str, Callable[[str], EngineResult]], 
     ("nuclei", "Nuclei", 120, "Teknoloji, yapılandırma ve güncel web CVE şablonlarıyla tarama yapılıyor.", run_nuclei_engine),
     ("nikto", "Nikto", 120, "Sunucu başlıkları, dizinler ve eski bileşen kontrolleri yürütülüyor.", run_nikto_engine),
     ("fuzz", "ffuf", 75, "Bağlantılar dışında gizli dizin ve dosya yolları keşfediliyor.", run_fuzz_engine),
-    ("active_web", "Aktif Web", 90, "Hassas dosya, sürüm/CVE, çerez, SRI, XSS/HTML, SQLi, brute-force hız sınırı ve upload kontrolleri yapılıyor.", run_active_web_engine),
+    ("active_web", "Aktif Web", 90, "Hassas dosya, sürüm/CVE, çerez, SRI, CORS, XSS/HTML, SQLi, brute-force hız sınırı ve upload kontrolleri yapılıyor.", run_active_web_engine),
     ("cmseek", "CMSeeK", 60, "İçerik yönetim sistemi ve sürüm bilgisi tespit ediliyor.", run_cmseek_engine),
     ("shodan", "Shodan", 45, "Hedef IP için açık servis ve CVE kayıtları kontrol ediliyor.", run_shodan_engine),
     ("observatory", "Observatory", 45, "HTTP güvenlik başlıkları ve sıkılaştırma puanı değerlendiriliyor.", run_observatory_engine),
     ("sslyze", "SSLyze", 60, "TLS/SSL sertifikası ve şifreleme protokolleri analiz ediliyor.", run_ssl_engine),
     ("nmap", "Nmap", 55, "Açık portlar, servis sürümleri ve eski protokoller (-T4) taranıyor.", run_nmap_engine),
 )
-
-NVD_CVE_TIMEOUT_SECONDS = 50
 
 
 def _is_scan_cancelled(session: Session, scan: Scan) -> bool:
@@ -114,9 +111,14 @@ def _build_deduped_fallback(
     reason: str,
 ) -> dict[str, object]:
     seen: dict[str, dict[str, object]] = {}
-    for eng in engine_results:
+    for eng in sorted(engine_results, key=lambda e: e.tool_name):
         for f in eng.findings:
-            key, tr_title = canonical_finding_key(f.title, f.description, f.evidence)
+            key, tr_title, fixed_sev = canonical_finding_meta(
+                f.title,
+                f.description,
+                f.evidence,
+            )
+            eff_sev = fixed_sev or f.severity
             if key in seen:
                 desc = str(seen[key]["description"])
                 if eng.tool_name not in desc:
@@ -124,19 +126,19 @@ def _build_deduped_fallback(
                 continue
             seen[key] = {
                 "title": tr_title or f.title,
-                "severity": f.severity,
-                "owasp_category": "Motor Bulgusu",
+                "severity": eff_sev,
+                "owasp_category": "N/A (Bilgilendirme)" if eff_sev in {"info", "unknown"} else "A05:2021 - Güvenlik Yapılandırma Hatası",
                 "source_tool": eng.tool_name,
                 "location": f.url or target_url,
                 "threat_scenario": f.description,
                 "impact": f.description,
-                "risk_likelihood": "Orta",
-                "confidentiality_impact": "Düşük" if f.severity in {"low", "info"} else "Orta",
-                "integrity_impact": "Düşük" if f.severity in {"low", "info"} else "Orta",
+                "risk_likelihood": "Düşük" if eff_sev in {"info", "low", "unknown"} else "Orta",
+                "confidentiality_impact": "Düşük" if eff_sev in {"low", "info", "unknown"} else "Orta",
+                "integrity_impact": "Düşük" if eff_sev in {"low", "info", "unknown"} else "Orta",
                 "availability_impact": "Yok",
                 "business_continuity_impact": "İnceleme gerektirir.",
                 "risk_rationale": f.description,
-                "risk_treatment": "Azaltma",
+                "risk_treatment": "Kabul" if eff_sev in {"info", "unknown"} else "Azaltma",
                 "description": f"{f.description} (Tespit eden: {eng.tool_name})",
                 "short_term_actions": ["İlgili bulguyu doğrulayıp yapılandırmayı gözden geçirin."],
                 "long_term_actions": ["Düzenli güvenlik taraması ve yama yönetimi uygulayın."],
@@ -150,7 +152,7 @@ def _build_deduped_fallback(
         "detected_stack": collect_detected_stack(engine_results),
         "executive_summary": (
             f"Yapay zekâ analiz aşaması tamamlanamadı ({reason}); "
-            "çalışan motorların tekilleştirilmiş bulguları ve ISO/IEC 27005 tabanlı sabit skor aşağıda listelendi."
+            "çalışan motorların kök neden bazlı tekilleştirilmiş bulguları ve ISO/IEC 27005 tabanlı sabit skor aşağıda listelendi."
         ),
         "finding_locations_summary": None,
         "findings": items,
@@ -173,7 +175,7 @@ def prepare_scan(
         recipient = scan.notify_email
         scan.status = "running"
         scan.progress = 5
-        scan.message = "Tarama işi arka plan worker'ı tarafından alındı; 11 motorlu tam denetim ve canlı CVE analizi başlatılıyor."
+        scan.message = "Tarama işi arka plan worker'ı tarafından alındı; 11 motorlu tam denetim başlatılıyor."
         scan.updated_at = utc_now()
         session.commit()
 
@@ -206,7 +208,7 @@ def prepare_scan(
                     logger.info("Scan %s cancelled before stage %s; stopping.", scan_id, engine_key)
                     return
 
-                stage_progress = 20 + int((idx / total_stages) * 70)
+                stage_progress = 20 + int((idx / total_stages) * 72)
                 scan.progress = stage_progress
                 scan.message = f"Aşama {idx + 1}/{total_stages} — {label}: {desc}"
                 scan.updated_at = utc_now()
@@ -225,7 +227,7 @@ def prepare_scan(
                     logger.info("Scan %s cancelled during stage %s; stopping.", scan_id, engine_key)
                     return
 
-                next_progress = 20 + int(((idx + 1) / total_stages) * 70)
+                next_progress = 20 + int(((idx + 1) / total_stages) * 72)
                 if engine_result.status in {"failed", "timed_out"}:
                     scan.progress = next_progress
                     scan.message = (
@@ -234,25 +236,6 @@ def prepare_scan(
                     )
                     scan.updated_at = utc_now()
                     session.commit()
-
-            if _is_scan_cancelled(session, scan):
-                return
-
-            # Canlı NIST NVD CVE Eşleştirme Aşaması
-            scan.progress = 93
-            scan.message = "Canlı CVE İstihbaratı — Tespit edilen sürümler NIST NVD API v2.0 ile eşleştiriliyor."
-            scan.updated_at = utc_now()
-            session.commit()
-
-            snapshot_results = list(engine_results)
-            cve_result = _execute_stage_safely(
-                "nvd_cve",
-                "NIST NVD CVE",
-                NVD_CVE_TIMEOUT_SECONDS,
-                lambda url: run_live_cve_engine(url, snapshot_results),
-                allowed_target,
-            )
-            engine_results.append(cve_result)
 
             if _is_scan_cancelled(session, scan):
                 return
@@ -297,7 +280,7 @@ def prepare_scan(
                 for eng in serialized_engines
                 if isinstance(eng, dict) and eng.get("tool_name")
             }
-            report["selected_engines"] = [s[0] for s in active_stages] + ["nvd_cve"]
+            report["selected_engines"] = [s[0] for s in active_stages]
             report["scan_id"] = scan.id
             report["target_url"] = allowed_target
             report["scan_mode"] = "lab" if is_lab_target else "public"
