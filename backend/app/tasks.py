@@ -23,7 +23,7 @@ from app.engines.zap_engine import run_zap_engine
 from app.gemini_analysis import (
     GeminiAnalysisError,
     analyze_engine_results,
-    canonical_finding_meta,
+    canonical_finding_key,
     collect_detected_stack,
     compute_iso27005_score,
 )
@@ -38,6 +38,15 @@ from app.target_policy import (
 from app.worker import celery_app
 
 logger = logging.getLogger(__name__)
+
+_SEVERITY_RANK: dict[str, int] = {
+    "info": 0,
+    "unknown": 1,
+    "low": 1,
+    "medium": 2,
+    "high": 3,
+    "critical": 4,
+}
 
 _ENGINE_STAGES: tuple[tuple[str, str, int, str, Callable[[str], EngineResult]], ...] = (
     ("zap", "OWASP ZAP", 120, "Hedef web uygulamasında sayfa keşfi ve pasif/aktif güvenlik analizi yapılıyor.", run_zap_engine),
@@ -112,39 +121,54 @@ def _build_deduped_fallback(
 ) -> dict[str, object]:
     seen: dict[str, dict[str, object]] = {}
     for eng in sorted(engine_results, key=lambda e: e.tool_name):
-        for f in eng.findings:
-            key, tr_title, fixed_sev = canonical_finding_meta(
+        sorted_findings = sorted(
+            eng.findings,
+            key=lambda f: (-_SEVERITY_RANK.get(f.severity, 1), f.finding_id, f.title),
+        )
+        for f in sorted_findings:
+            key, tr_title = canonical_finding_key(
                 f.title,
                 f.description,
                 f.evidence,
             )
-            eff_sev = fixed_sev or f.severity
+            eff_sev = f.severity
             if key in seen:
                 desc = str(seen[key]["description"])
                 if eng.tool_name not in desc:
                     seen[key]["description"] = f"{desc} (Ayrıca {eng.tool_name} motoru da tespit etti.)"
+                prev_sev = str(seen[key]["severity"])
+                if _SEVERITY_RANK.get(eff_sev, 1) > _SEVERITY_RANK.get(prev_sev, 1):
+                    seen[key]["severity"] = eff_sev
                 continue
+
             seen[key] = {
                 "title": tr_title or f.title,
                 "severity": eff_sev,
-                "owasp_category": "N/A (Bilgilendirme)" if eff_sev in {"info", "unknown"} else "A05:2021 - Güvenlik Yapılandırma Hatası",
+                "owasp_category": "N/A (Bilgilendirme)" if eff_sev == "info" else "Motor Bulgusu",
                 "source_tool": eng.tool_name,
                 "location": f.url or target_url,
                 "threat_scenario": f.description,
                 "impact": f.description,
-                "risk_likelihood": "Düşük" if eff_sev in {"info", "low", "unknown"} else "Orta",
-                "confidentiality_impact": "Düşük" if eff_sev in {"low", "info", "unknown"} else "Orta",
-                "integrity_impact": "Düşük" if eff_sev in {"low", "info", "unknown"} else "Orta",
+                "risk_likelihood": "Düşük" if eff_sev in {"info", "low"} else "Orta",
+                "confidentiality_impact": "Düşük" if eff_sev in {"low", "info"} else "Orta",
+                "integrity_impact": "Düşük" if eff_sev in {"low", "info"} else "Orta",
                 "availability_impact": "Yok",
                 "business_continuity_impact": "İnceleme gerektirir.",
                 "risk_rationale": f.description,
-                "risk_treatment": "Kabul" if eff_sev in {"info", "unknown"} else "Azaltma",
+                "risk_treatment": "Kabul" if eff_sev == "info" else "Azaltma",
                 "description": f"{f.description} (Tespit eden: {eng.tool_name})",
                 "short_term_actions": ["İlgili bulguyu doğrulayıp yapılandırmayı gözden geçirin."],
                 "long_term_actions": ["Düzenli güvenlik taraması ve yama yönetimi uygulayın."],
                 "remediation_code": "// İlgili servis veya uygulama yapılandırmasını güncelleyin.",
             }
-    items = list(seen.values())[:40]
+
+    items = sorted(
+        seen.values(),
+        key=lambda item: (
+            -_SEVERITY_RANK.get(str(item["severity"]), 1),
+            str(item["title"]).lower(),
+        ),
+    )[:40]
     score, risk_level = compute_iso27005_score(items)
     return {
         "security_score": score,
@@ -152,7 +176,7 @@ def _build_deduped_fallback(
         "detected_stack": collect_detected_stack(engine_results),
         "executive_summary": (
             f"Yapay zekâ analiz aşaması tamamlanamadı ({reason}); "
-            "çalışan motorların kök neden bazlı tekilleştirilmiş bulguları ve ISO/IEC 27005 tabanlı sabit skor aşağıda listelendi."
+            "çalışan motorların tekilleştirilmiş bulguları ve ISO/IEC 27005 risk skoru aşağıda listelendi."
         ),
         "finding_locations_summary": None,
         "findings": items,

@@ -20,30 +20,59 @@ GEMINI_MAX_REQUEST_BYTES = 1_000_000
 GEMINI_MAX_RESPONSE_BYTES = 1_500_000
 MAX_INFO_FINDINGS_FOR_LLM = 6
 
-_FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
+# Güncel Google AI Studio Ücretsiz Katman (Free Tier) model zinciri
+_FREE_TIER_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
 )
 
 SeverityLiteral = Literal["info", "low", "medium", "high", "critical", "unknown"]
 
 _SEVERITY_RANK: dict[str, int] = {
     "info": 0,
-    "unknown": 0,
+    "unknown": 1,
     "low": 1,
     "medium": 2,
     "high": 3,
     "critical": 4,
 }
 
-# ISO/IEC 27005 tabanlı sabit ciddiyet ağırlıkları (aynı kök sorun tek kez sayılır)
-_ISO_SEVERITY_WEIGHT: dict[str, float] = {
-    "critical": 25.0,
-    "high": 15.0,
-    "medium": 7.0,
-    "low": 2.5,
-    "unknown": 0.0,
+# Tarayıcı ciddiyet taban puanları (bulgulara özel önceden ciddiyet atanmaz)
+_SEVERITY_BASE_WEIGHT: dict[str, float] = {
+    "critical": 18.0,
+    "high": 11.0,
+    "medium": 5.5,
+    "low": 2.0,
+    "unknown": 1.5,
     "info": 0.0,
+}
+
+_LIKELIHOOD_POINTS: dict[str, int] = {
+    "düşük": 1,
+    "dusuk": 1,
+    "low": 1,
+    "orta": 2,
+    "medium": 2,
+    "yüksek": 3,
+    "yuksek": 3,
+    "high": 3,
+}
+
+_IMPACT_POINTS: dict[str, int] = {
+    "yok": 0,
+    "none": 0,
+    "düşük": 1,
+    "dusuk": 1,
+    "low": 1,
+    "orta": 2,
+    "medium": 2,
+    "belirsiz": 2,
+    "unknown": 2,
+    "yüksek": 3,
+    "yuksek": 3,
+    "high": 3,
 }
 
 _TOOL_NAME_ALIASES: dict[str, str] = {
@@ -67,170 +96,23 @@ _TOOL_NAME_ALIASES: dict[str, str] = {
     "wapiti": "wapiti",
 }
 
-# (eşleşme ifadesi, kanonik anahtar, standart Türkçe başlık, zorunlu ciddiyet veya None)
-CANONICAL_FINDING_RULES: tuple[tuple[str, str, str, SeverityLiteral | None], ...] = (
-    (
-        "unsafe-inline",
-        "header:csp-weak",
-        "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı",
-        "medium",
-    ),
-    (
-        "weak content security policy",
-        "header:csp-weak",
-        "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı",
-        "medium",
-    ),
-    (
-        "content security policy configuration",
-        "header:csp-weak",
-        "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı",
-        "medium",
-    ),
-    (
-        "csp yapılandırma",
-        "header:csp-weak",
-        "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı",
-        "medium",
-    ),
-    (
-        "content-security-policy",
-        "header:csp-missing",
-        "Content-Security-Policy (CSP) Başlığı Eksik",
-        "medium",
-    ),
-    (
-        "strict-transport-security",
-        "header:hsts",
-        "Strict-Transport-Security (HSTS) Başlığı Eksik",
-        "medium",
-    ),
-    (
-        "x-content-type-options",
-        "header:xcto",
-        "X-Content-Type-Options Başlığı Eksik",
-        "low",
-    ),
-    (
-        "x-frame-options",
-        "header:xfo",
-        "X-Frame-Options / Anti-Clickjacking Başlığı Eksik",
-        "medium",
-    ),
-    (
-        "anti-clickjacking",
-        "header:xfo",
-        "X-Frame-Options / Anti-Clickjacking Başlığı Eksik",
-        "medium",
-    ),
-    (
-        "referrer-policy",
-        "header:referrer",
-        "Referrer-Policy Başlığı Eksik",
-        "low",
-    ),
-    (
-        "permissions-policy",
-        "header:permissions",
-        "Permissions-Policy Başlığı Eksik",
-        "low",
-    ),
-    (
-        "cross-origin-opener-policy",
-        "header:coop",
-        "Cross-Origin-Opener-Policy (COOP) Başlığı Eksik",
-        "low",
-    ),
-    (
-        "cross-origin-resource-policy",
-        "header:corp",
-        "Cross-Origin-Resource-Policy (CORP) Başlığı Eksik",
-        "low",
-    ),
-    (
-        "cross-origin-embedder-policy",
-        "header:coep",
-        "Cross-Origin-Embedder-Policy (COEP) Başlığı Eksik",
-        "info",
-    ),
-    (
-        "x-permitted-cross-domain-policies",
-        "header:x-permitted-cross-domain",
-        "X-Permitted-Cross-Domain-Policies Başlığı Eksik",
-        "info",
-    ),
-    (
-        "via header",
-        "header:via",
-        "HTTP Via Başlığı ile Proxy/Sunucu Bilgisi İfşası",
-        "low",
-    ),
-    (
-        "server leaks version",
-        "header:server-version",
-        "Sunucu Sürüm Bilgisi İfşası (Server Başlığı)",
-        "low",
-    ),
-    (
-        "x-powered-by",
-        "header:x-powered-by",
-        "Teknoloji/Sürüm Bilgisi İfşası (X-Powered-By)",
-        "low",
-    ),
-    (
-        "cache-control",
-        "header:cache-control",
-        "Cache-Control Önbellek Yönergeleri Gözden Geçirilmeli",
-        "info",
-    ),
-    (
-        "mozilla observatory",
-        "meta:observatory",
-        "Mozilla Observatory HTTP Başlık Değerlendirme Özeti",
-        "info",
-    ),
-    (
-        "missing security headers",
-        "header:generic-missing",
-        "Eksik HTTP Güvenlik Başlıkları Özeti",
-        "info",
-    ),
-    (
-        "modern web application",
-        "info:spa",
-        "Modern Web Uygulaması (SPA) Mimarisi Tespiti",
-        "info",
-    ),
-    (
-        "ssl dns names",
-        "info:ssl-san",
-        "TLS Sertifikası SAN (Konu Alternatif Adları) Bilgisi",
-        "info",
-    ),
-    (
-        "ssl certificate issuer",
-        "info:ssl-issuer",
-        "TLS Sertifika Sağlayıcısı (Issuer) Bilgisi",
-        "info",
-    ),
-    (
-        "tls version",
-        "info:tls-version",
-        "Desteklenen TLS Protokol Sürümleri",
-        "info",
-    ),
-    (
-        "waf detection",
-        "info:waf",
-        "WAF / Ters Vekil Tespiti",
-        "info",
-    ),
-    (
-        "wappalyzer",
-        "info:tech-detect",
-        "Web Teknoloji Yığını Tespiti",
-        "info",
-    ),
+# Yalnızca aynı kök sorunun birden fazla motordan mükerrer sayılmasını önler (ciddiyet zorlamaz)
+CANONICAL_FINDING_PATTERNS: tuple[tuple[str, str, str], ...] = (
+    ("unsafe-inline", "header:csp-weak", "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı"),
+    ("weak content security policy", "header:csp-weak", "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı"),
+    ("content security policy configuration", "header:csp-weak", "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı"),
+    ("content-security-policy", "header:csp-missing", "Content-Security-Policy (CSP) Başlığı Eksik"),
+    ("strict-transport-security", "header:hsts", "Strict-Transport-Security (HSTS) Başlığı Eksik"),
+    ("x-content-type-options", "header:xcto", "X-Content-Type-Options Başlığı Eksik"),
+    ("x-frame-options", "header:xfo", "X-Frame-Options / Anti-Clickjacking Başlığı Eksik"),
+    ("anti-clickjacking", "header:xfo", "X-Frame-Options / Anti-Clickjacking Başlığı Eksik"),
+    ("referrer-policy", "header:referrer", "Referrer-Policy Başlığı Eksik"),
+    ("permissions-policy", "header:permissions", "Permissions-Policy Başlığı Eksik"),
+    ("cross-origin-opener-policy", "header:coop", "Cross-Origin-Opener-Policy (COOP) Başlığı Eksik"),
+    ("cross-origin-resource-policy", "header:corp", "Cross-Origin-Resource-Policy (CORP) Başlığı Eksik"),
+    ("cross-origin-embedder-policy", "header:coep", "Cross-Origin-Embedder-Policy (COEP) Başlığı Eksik"),
+    ("server leaks version", "header:server-version", "Sunucu Sürüm Bilgisi İfşası (Server Başlığı)"),
+    ("x-powered-by", "header:x-powered-by", "Teknoloji/Sürüm Bilgisi İfşası (X-Powered-By)"),
 )
 
 _SECRET_ASSIGNMENT = re.compile(
@@ -386,11 +268,11 @@ class GeminiAnalysisError(RuntimeError):
     pass
 
 
-def canonical_finding_meta(
+def canonical_finding_key(
     title: str,
     description: str = "",
     evidence: Mapping[str, object] | None = None,
-) -> tuple[str, str | None, SeverityLiteral | None]:
+) -> tuple[str, str | None]:
     ev = evidence or {}
     blob = " ".join(
         [
@@ -402,70 +284,90 @@ def canonical_finding_meta(
             str(ev.get("template_id") or ""),
         ]
     ).lower()
-    for needle, key, tr_title, fixed_sev in CANONICAL_FINDING_RULES:
+    for needle, key, tr_title in CANONICAL_FINDING_PATTERNS:
         if needle in blob:
-            return key, tr_title, fixed_sev
+            return key, tr_title
     normalized = re.sub(r"\s+", " ", (title or "").strip().lower())
-    return f"raw:{normalized}", None, None
+    return f"raw:{normalized}", None
 
 
-def canonical_finding_key(
-    title: str,
-    description: str = "",
-    evidence: Mapping[str, object] | None = None,
-) -> tuple[str, str | None]:
-    key, tr_title, _ = canonical_finding_meta(title, description, evidence)
-    return key, tr_title
+def _iso_matrix_score(finding: object) -> int:
+    """schemas.py ile aynı ISO/IEC 27005 risk matrisi: Olasılık (1-3) * max(C, I, A) (0-3)."""
+    if isinstance(finding, dict):
+        like_raw = str(finding.get("risk_likelihood", "Orta")).strip().lower()
+        c_raw = str(finding.get("confidentiality_impact", "Belirsiz")).strip().lower()
+        i_raw = str(finding.get("integrity_impact", "Belirsiz")).strip().lower()
+        a_raw = str(finding.get("availability_impact", "Yok")).strip().lower()
+    else:
+        like_raw = str(getattr(finding, "risk_likelihood", "Orta")).strip().lower()
+        c_raw = str(getattr(finding, "confidentiality_impact", "Belirsiz")).strip().lower()
+        i_raw = str(getattr(finding, "integrity_impact", "Belirsiz")).strip().lower()
+        a_raw = str(getattr(finding, "availability_impact", "Yok")).strip().lower()
+
+    likelihood = _LIKELIHOOD_POINTS.get(like_raw, 2)
+    impact = max(
+        _IMPACT_POINTS.get(c_raw, 2),
+        _IMPACT_POINTS.get(i_raw, 2),
+        _IMPACT_POINTS.get(a_raw, 0),
+    )
+    return likelihood * impact
 
 
 def compute_iso27005_score(findings: Sequence[object]) -> tuple[int, str]:
     """
-    Kök neden tekilleştirmeli, %100 deterministik ISO/IEC 27005 skorlama fonksiyonu.
-    - Aynı kök sorun birden fazla motordan gelse de tek kez puanlanır.
-    - 'info' ve 'unknown' (belirsiz özet) kayıtları skordan puan düşmez.
+    Önceden bulgu/hedef değeri dayatmayan ISO/IEC 27005 skorlama yöntemi.
+    - Tekilleştirilmiş her gerçek bulgunun tarayıcı ciddiyeti + ISO risk puanı (Olasılık × CIA) kullanılır.
+    - 'info' bilgilendirme kayıtları skordan puan düşmez.
     """
-    deduped_severities: dict[str, str] = {}
+    deduped: dict[str, tuple[str, int]] = {}
 
     for f in findings:
         if isinstance(f, dict):
             title = str(f.get("title", ""))
             desc = str(f.get("description", ""))
-            sev_raw = str(f.get("severity", "unknown")).lower()
+            sev_raw = str(f.get("severity", "unknown")).strip().lower()
         else:
             title = str(getattr(f, "title", ""))
             desc = str(getattr(f, "description", ""))
-            sev_raw = str(getattr(f, "severity", "unknown")).lower()
+            sev_raw = str(getattr(f, "severity", "unknown")).strip().lower()
 
-        key, _, fixed_sev = canonical_finding_meta(title, desc)
-        eff_sev = fixed_sev or sev_raw
-
-        if eff_sev in {"info", "bilgi", "unknown", "belirsiz"}:
+        if sev_raw in {"info", "bilgi"}:
             continue
 
-        prev = deduped_severities.get(key)
-        if prev is None or _SEVERITY_RANK.get(eff_sev, 0) > _SEVERITY_RANK.get(prev, 0):
-            deduped_severities[key] = eff_sev
+        key, _ = canonical_finding_key(title, desc)
+        risk_pts = _iso_matrix_score(f)
+        prev = deduped.get(key)
+        if prev is None or (
+            _SEVERITY_RANK.get(sev_raw, 1),
+            risk_pts,
+        ) > (_SEVERITY_RANK.get(prev[0], 1), prev[1]):
+            deduped[key] = (sev_raw, risk_pts)
 
-    if not deduped_severities:
+    if not deduped:
         return 100, "Düşük"
 
     total_weight = 0.0
+    max_risk_pts = 0
     max_sev_rank = 0
-    for key in sorted(deduped_severities):
-        sev = deduped_severities[key]
-        total_weight += _ISO_SEVERITY_WEIGHT.get(sev, 0.0)
-        max_sev_rank = max(max_sev_rank, _SEVERITY_RANK.get(sev, 0))
+
+    for key in sorted(deduped):
+        sev, risk_pts = deduped[key]
+        base = _SEVERITY_BASE_WEIGHT.get(sev, 1.5)
+        iso_multiplier = 0.7 + (0.1 * risk_pts)
+        total_weight += base * iso_multiplier
+        max_risk_pts = max(max_risk_pts, risk_pts)
+        max_sev_rank = max(max_sev_rank, _SEVERITY_RANK.get(sev, 1))
 
     if total_weight <= 0:
         return 100, "Düşük"
 
     score = max(5, min(99, round(100.0 * math.exp(-total_weight / 65.0))))
 
-    if max_sev_rank >= 4 or score < 35:
+    if max_sev_rank >= 4 or max_risk_pts >= 7 or score < 35:
         level = "Kritik"
-    elif max_sev_rank >= 3 or score < 55:
+    elif max_sev_rank >= 3 or max_risk_pts >= 5 or score < 55:
         level = "Yüksek"
-    elif max_sev_rank >= 2 or score < 78:
+    elif max_sev_rank >= 2 or max_risk_pts >= 3 or score < 78:
         level = "Orta"
     else:
         level = "Düşük"
@@ -588,11 +490,10 @@ def collect_detected_stack(engine_results: Sequence[EngineResult]) -> list[str]:
 def _summary_pool(
     engine_results: Sequence[EngineResult],
     detected_stack: Sequence[str],
-) -> tuple[dict[str, object], dict[str, SeverityLiteral], list[dict[str, object]]]:
+) -> tuple[dict[str, object], dict[str, SeverityLiteral]]:
     """
-    Motorlar arası tekrar eden bulguları deterministik sırada birleştirir.
-    JSON şişmesini ve token kesilmesini önlemek için 'info' kayıtlarını sınırlar,
-    aksiyon alınabilir tüm bulguları eksiksiz korur.
+    Motorlar arası aynı kök bulguları deterministik sırada birleştirir.
+    Ciddiyet olarak tarayıcıların gerçekte bildirdiği en yüksek ciddiyeti korur.
     """
     deduped: dict[str, dict[str, object]] = {}
     canonical_severity: dict[str, SeverityLiteral] = {}
@@ -600,54 +501,51 @@ def _summary_pool(
     for engine in sorted(engine_results, key=lambda e: e.tool_name):
         sorted_findings = sorted(
             engine.findings,
-            key=lambda f: (-_SEVERITY_RANK.get(f.severity, 0), f.finding_id, f.title),
+            key=lambda f: (-_SEVERITY_RANK.get(f.severity, 1), f.finding_id, f.title),
         )
         for finding in sorted_findings:
-            key, tr_title, fixed_sev = canonical_finding_meta(
+            key, tr_title = canonical_finding_key(
                 finding.title,
                 finding.description,
                 finding.evidence,
             )
-            eff_sev: SeverityLiteral = fixed_sev or finding.severity
-
             if key in deduped:
                 tools = deduped[key]["detected_by"]
                 if isinstance(tools, list) and engine.tool_name not in tools:
                     tools.append(engine.tool_name)
                     tools.sort()
-                if _SEVERITY_RANK.get(eff_sev, 0) > _SEVERITY_RANK.get(
-                    canonical_severity[key], 0
+                if _SEVERITY_RANK.get(finding.severity, 1) > _SEVERITY_RANK.get(
+                    canonical_severity[key], 1
                 ):
-                    canonical_severity[key] = eff_sev
-                    deduped[key]["severity"] = eff_sev
+                    canonical_severity[key] = finding.severity
+                    deduped[key]["severity"] = finding.severity
                 continue
 
-            canonical_severity[key] = eff_sev
+            canonical_severity[key] = finding.severity
             deduped[key] = {
                 "tool_name": engine.tool_name,
                 "detected_by": [engine.tool_name],
                 "finding_id": _safe_text(finding.finding_id, 200),
                 "title": tr_title or _safe_text(finding.title, 500),
-                "severity": eff_sev,
+                "severity": finding.severity,
                 "description": _safe_text(finding.description, 1_200),
                 "location_hints": _location_hints(finding),
             }
 
     ordered_keys = sorted(
         deduped,
-        key=lambda k: (-_SEVERITY_RANK.get(canonical_severity[k], 0), k),
+        key=lambda k: (-_SEVERITY_RANK.get(canonical_severity[k], 1), k),
     )
 
     actionable: list[dict[str, object]] = []
     info_items: list[dict[str, object]] = []
     for k in ordered_keys:
-        if canonical_severity[k] in {"info", "unknown"}:
+        if canonical_severity[k] == "info":
             info_items.append(deduped[k])
         else:
             actionable.append(deduped[k])
 
     selected_for_llm = actionable + info_items[:MAX_INFO_FINDINGS_FOR_LLM]
-    all_canonical_items = [deduped[k] for k in ordered_keys]
 
     return (
         {
@@ -655,7 +553,6 @@ def _summary_pool(
             "unique_findings": selected_for_llm,
         },
         canonical_severity,
-        all_canonical_items,
     )
 
 
@@ -675,8 +572,8 @@ def _prompt(summary_json: str, target_url: str | None = None) -> str:
         "Exclude obvious false positives (such as generic SPA HTML soft-404 responses like /.bash_history "
         "misreported as leaked files, or contradictory low-evidence alerts). "
         "If any likely false positives were filtered out, briefly note it in executive_summary. "
-        "CONSISTENCY RULE: Keep the exact severity provided in INPUT_JSON for every confirmed finding. "
-        "NEVER return duplicate findings for the same missing HTTP header or same issue. "
+        "CONSISTENCY RULE: Keep the exact severity reported by the scanner in INPUT_JSON for every confirmed finding. "
+        "NEVER return duplicate findings for the same missing HTTP header or same root cause. "
         "Keep descriptions concise (2–3 sentences) so the JSON response never truncates. "
         "TURKISH TECHNICAL TRANSLATION RULE: Translate 100% of titles, descriptions, threat_scenario, impact, "
         "business_continuity_impact, risk_rationale, short_term_actions, long_term_actions, finding_locations_summary, "
@@ -748,10 +645,13 @@ def _call_and_validate_gemini(
             "Motor bulgularının özet JSON boyutu Gemini istek sınırını aşıyor; rapor gönderilmedi."
         )
 
-    models_to_try: list[str] = [settings.gemini_model]
-    for fallback_model in _FALLBACK_GEMINI_MODELS:
-        if fallback_model not in models_to_try:
-            models_to_try.append(fallback_model)
+    models_to_try: list[str] = []
+    configured = (settings.gemini_model or "").strip()
+    if configured:
+        models_to_try.append(configured)
+    for free_model in _FREE_TIER_GEMINI_MODELS:
+        if free_model not in models_to_try:
+            models_to_try.append(free_model)
 
     last_error_message = "Gemini API hizmeti geçici olarak kullanılamıyor."
 
@@ -805,7 +705,8 @@ def _call_and_validate_gemini(
                     last_error_message = f"Gemini modeli bulunamadı ({model_name})."
                     break
                 if exc.code == 429 or error_status == "RESOURCE_EXHAUSTED":
-                    last_error_message = "Gemini API kota veya hız sınırına ulaştı."
+                    last_error_message = f"Gemini ücretsiz katman hız/kota sınırına ulaştı ({model_name})."
+                    break  # Ücretsiz katmanda 429 alınca doğrudan diğer ücretsiz modele geç
                 elif exc.code >= 500:
                     last_error_message = f"Gemini API hizmeti geçici olarak kullanılamıyor (HTTP {exc.code})."
                 else:
@@ -830,7 +731,7 @@ def analyze_engine_results(
 ) -> AIAnalysisResult:
     api_key = _api_key()
     detected_stack = collect_detected_stack(engine_results)
-    pool_payload, raw_severity_by_key, _ = _summary_pool(engine_results, detected_stack)
+    pool_payload, raw_severity_by_key = _summary_pool(engine_results, detected_stack)
     summary_json = json.dumps(
         pool_payload,
         ensure_ascii=False,
@@ -860,22 +761,20 @@ def analyze_engine_results(
                 "Gemini yanıtında tarama raporunda bulunmayan bir motor adı vardı; rapor doğrulanamadı."
             )
 
-        key, tr_title, fixed_sev = canonical_finding_meta(finding.title, finding.description)
+        key, tr_title = canonical_finding_key(finding.title, finding.description)
         if key in seen_keys:
             continue
         seen_keys.add(key)
         if tr_title:
             finding.title = tr_title
-        # Ciddiyeti sabit kanonik kurala ve ham tarayıcı çıktısına kilitle
-        if fixed_sev is not None:
-            finding.severity = fixed_sev
-        elif key in raw_severity_by_key:
+        # Ciddiyeti elle sabitlenen bir kurala değil, ham tarayıcıların gerçek çıktısına kilitle
+        if key in raw_severity_by_key:
             finding.severity = raw_severity_by_key[key]
         unique_findings.append(finding)
 
     unique_findings.sort(
         key=lambda item: (
-            -_SEVERITY_RANK.get(item.severity, 0),
+            -_SEVERITY_RANK.get(item.severity, 1),
             canonical_finding_key(item.title, item.description)[0],
             item.title.lower(),
         )
