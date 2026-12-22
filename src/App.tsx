@@ -14,13 +14,13 @@ const ReportCharts = lazy(() => import("./ReportCharts"));
 type Severity = "critical" | "high" | "medium" | "low" | "info" | "unknown";
 type ReportTab = "overview" | "findings" | "infra";
 
-type DomainChallenge = {
+type TargetSession = {
   id: string;
   hostname: string;
   verified: boolean;
 };
 
-type DomainChallengeResponse = DomainChallenge & {
+type TargetSessionResponse = TargetSession & {
   owner_key?: string | null;
 };
 
@@ -132,32 +132,15 @@ const SCAN_STATUS_LABELS: Record<ScanJob["status"], string> = {
   completed: "Denetim Tamamlandı",
 };
 
-const ENGINE_PIPELINE: { key: string; label: string; tag: string }[] = [
-  { key: "zap", label: "OWASP ZAP", tag: "DAST" },
-  { key: "wapiti", label: "Wapiti", tag: "INJECT" },
-  { key: "nuclei", label: "Nuclei", tag: "CVE" },
-  { key: "nikto", label: "Nikto", tag: "SERVER" },
-  { key: "fuzz", label: "ffuf", tag: "FUZZ" },
-  { key: "active_web", label: "Aktif Web", tag: "OWASP" },
-  { key: "cmseek", label: "CMSeeK", tag: "CMS" },
-  { key: "shodan", label: "Shodan", tag: "INTEL" },
-  { key: "observatory", label: "Observatory", tag: "HTTP" },
-  { key: "sslyze", label: "SSLyze", tag: "TLS" },
-  { key: "nmap", label: "Nmap", tag: "PORTS-T4" },
-];
-
 const ENGINE_TITLES: Record<string, string> = {
-  zap: "OWASP ZAP — Spider & Web Analizi",
-  wapiti: "Wapiti — Form & Parametre Zafiyetleri",
-  nuclei: "Nuclei — Güvenlik & Güncel CVE Şablonları",
-  nikto: "Nikto — Sunucu & Dizin Kontrolleri",
-  fuzz: "ffuf — Gizli Yol Keşfi",
-  active_web: "Aktif Web — OWASP Top 10, Brute-Force Hız Sınırı, Çerez & SRI",
-  cmseek: "CMSeeK — CMS & Sürüm Tespiti",
-  shodan: "Shodan InternetDB — IP & CVE Gözlemleri",
-  observatory: "Mozilla Observatory — HTTP Başlık Puanı",
-  sslyze: "SSLyze — TLS/SSL & Sertifika Analizi",
-  nmap: "Nmap — Portlar, Sürümler & Eski Protokoller (-T4)",
+  zap: "Web Uygulama ve Sayfa Keşfi",
+  wapiti: "Form ve Parametre Zafiyet Analizi",
+  nuclei: "Şablon ve Güncel CVE Analizi",
+  nikto: "Sunucu ve Dizin Yapılandırma Kontrolü",
+  fuzz: "Gizli Yol ve Kaynak Keşfi",
+  active_web: "OWASP Top 10, Çerez, Hız Sınırı ve SRI Kontrolü",
+  sslyze: "TLS/SSL ve Sertifika Analizi",
+  nmap: "Açık Portlar ve Servis Sürüm Analizi",
 };
 
 const ENGINE_STATUS_TR: Record<EngineResult["status"], string> = {
@@ -218,7 +201,7 @@ function normalizeUserTarget(rawInput: string): string {
   try {
     parsed = new URL(candidate);
   } catch {
-    throw new Error("Geçerli bir alan adı girin (ör. ornek-siteniz.com).");
+    throw new Error("Geçerli bir web adresi girin (ör. ornek-siteniz.com).");
   }
   if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
     throw new Error("Yalnızca geçerli HTTP veya HTTPS adresleri taranabilir.");
@@ -271,7 +254,7 @@ function formatReportText(report: ScanReport): string {
         .map(
           (f, i) =>
             `${i + 1}. ${f.title} [${SEVERITY_TR[f.severity]}]\n` +
-            `   OWASP: ${f.owasp_category} | Motor: ${f.source_tool}\n` +
+            `   OWASP: ${f.owasp_category} | Kaynak: ${f.source_tool}\n` +
             `   Konum: ${f.location}\n` +
             `   Tehdit Senaryosu: ${f.threat_scenario}\n` +
             `   Etki: ${f.impact}\n` +
@@ -385,8 +368,7 @@ export default function App() {
 
   const [address, setAddress] = useState("");
   const [notifyEmail, setNotifyEmail] = useState("");
-  const [domain, setDomain] = useState<DomainChallenge | null>(null);
-  const [liveFailedEngines, setLiveFailedEngines] = useState<Record<string, boolean>>({});
+  const [target, setTarget] = useState<TargetSession | null>(null);
   const [scan, setScan] = useState<ScanJob | null>(null);
   const [report, setReport] = useState<ScanReport | null>(null);
   const [scanHistory, setScanHistory] = useState<ScanHistoryEntry[]>([]);
@@ -427,21 +409,20 @@ export default function App() {
     sessionStorage.removeItem(ADMIN_STORAGE_KEY);
     sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
     setAuthenticated(false);
-    setDomain(null);
+    setTarget(null);
     setScan(null);
     setReport(null);
     setNotifyEmail("");
-    setLiveFailedEngines({});
     setError("");
   }
 
   async function attachActiveScan(
-    targetDomain: DomainChallenge,
+    targetSession: TargetSession,
     ownerKey: string,
   ): Promise<boolean> {
     try {
       const existingScan = await request<ScanJob | null>(
-        `/api/v1/domains/${targetDomain.id}/active-scan`,
+        `/api/v1/domains/${targetSession.id}/active-scan`,
         {
           headers: { "X-Domain-Key": ownerKey },
         },
@@ -453,7 +434,7 @@ export default function App() {
           ACTIVE_SCAN_STORAGE_KEY,
           JSON.stringify({
             scan: existingScan,
-            domain: targetDomain,
+            domain: targetSession,
             notifyEmail: notifyEmail.trim(),
           }),
         );
@@ -472,11 +453,11 @@ export default function App() {
     try {
       const saved = JSON.parse(raw) as {
         scan: ScanJob;
-        domain: DomainChallenge;
+        domain: TargetSession;
         notifyEmail?: string;
       };
       if (saved?.scan?.id && saved?.domain?.hostname) {
-        setDomain(saved.domain);
+        setTarget(saved.domain);
         setAddress(saved.domain.hostname);
         if (typeof saved.notifyEmail === "string") {
           setNotifyEmail(saved.notifyEmail);
@@ -490,8 +471,8 @@ export default function App() {
 
   useEffect(() => {
     if (!authenticated || !scan || !["queued", "running"].includes(scan.status)) return;
-    const ownerKey = domain
-      ? sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`)
+    const ownerKey = target
+      ? sessionStorage.getItem(`scannerv3-owner:${target.hostname}`)
       : null;
     if (!ownerKey) return;
 
@@ -508,21 +489,15 @@ export default function App() {
 
         if (["completed", "failed", "blocked"].includes(updatedScan.status)) {
           sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
-        } else if (domain) {
+        } else if (target) {
           sessionStorage.setItem(
             ACTIVE_SCAN_STORAGE_KEY,
             JSON.stringify({
               scan: updatedScan,
-              domain,
+              domain: target,
               notifyEmail: notifyEmail.trim(),
             }),
           );
-        }
-
-        const failMatch = updatedScan.message.match(/\[FAIL:([a-z_]+)\]/i);
-        if (failMatch?.[1]) {
-          const failedKey = failMatch[1].toLowerCase();
-          setLiveFailedEngines((prev) => ({ ...prev, [failedKey]: true }));
         }
         setError("");
       } catch (reason) {
@@ -550,11 +525,11 @@ export default function App() {
       controller.abort();
       if (timeoutId !== undefined) window.clearTimeout(timeoutId);
     };
-  }, [authenticated, scan?.id, scan?.status, domain?.hostname]);
+  }, [authenticated, scan?.id, scan?.status, target?.hostname]);
 
   useEffect(() => {
-    if (!authenticated || !scan || scan.status !== "completed" || !domain || report) return;
-    const ownerKey = sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`);
+    if (!authenticated || !scan || scan.status !== "completed" || !target || report) return;
+    const ownerKey = sessionStorage.getItem(`scannerv3-owner:${target.hostname}`);
     if (!ownerKey) return;
 
     request<ScanReport>(`/api/v1/scans/${scan.id}/report`, {
@@ -570,7 +545,7 @@ export default function App() {
         }
         setOpenFindings(initialOpen);
 
-        request<ScanHistoryEntry[]>(`/api/v1/domains/${domain.id}/scans/history`, {
+        request<ScanHistoryEntry[]>(`/api/v1/domains/${target.id}/scans/history`, {
           headers: { "X-Domain-Key": ownerKey },
         })
           .then(setScanHistory)
@@ -579,23 +554,22 @@ export default function App() {
       .catch((reason: unknown) => {
         setError(reason instanceof Error ? reason.message : "Rapor yüklenemedi.");
       });
-  }, [authenticated, scan?.id, scan?.status, domain?.id, domain?.hostname, report]);
+  }, [authenticated, scan?.id, scan?.status, target?.id, target?.hostname, report]);
 
   async function handlePrepareTarget(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setBusy(true);
-    setDomain(null);
+    setTarget(null);
     setScan(null);
     setReport(null);
-    setLiveFailedEngines({});
     setAuthorizationConfirmed(false);
     sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
 
     try {
       const hostname = normalizeUserTarget(address);
       const ownerStorageKey = `scannerv3-owner:${hostname}`;
-      const challenge = await request<DomainChallengeResponse>(
+      const challenge = await request<TargetSessionResponse>(
         "/api/v1/domains/verification-challenges",
         {
           method: "POST",
@@ -610,15 +584,15 @@ export default function App() {
       if (challenge.owner_key) {
         sessionStorage.setItem(ownerStorageKey, challenge.owner_key);
       }
-      const nextDomain: DomainChallenge = {
+      const nextTarget: TargetSession = {
         id: challenge.id,
         hostname: challenge.hostname,
         verified: true,
       };
-      setDomain(nextDomain);
+      setTarget(nextTarget);
 
       if (effectiveOwnerKey) {
-        await attachActiveScan(nextDomain, effectiveOwnerKey);
+        await attachActiveScan(nextTarget, effectiveOwnerKey);
       }
     } catch (reason) {
       const err = reason as Error & { status?: number };
@@ -633,7 +607,7 @@ export default function App() {
   }
 
   async function startScan() {
-    if (!domain || !authorizationConfirmed) return;
+    if (!target || !authorizationConfirmed) return;
 
     const trimmedEmail = notifyEmail.trim();
     if (!trimmedEmail || !isValidEmailInput(trimmedEmail)) {
@@ -643,10 +617,9 @@ export default function App() {
 
     setError("");
     setBusy(true);
-    setLiveFailedEngines({});
 
     try {
-      const ownerKey = sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`);
+      const ownerKey = sessionStorage.getItem(`scannerv3-owner:${target.hostname}`);
       if (!ownerKey) {
         throw new Error("Oturum anahtarı bulunamadı. Hedefi yeniden girin.");
       }
@@ -654,7 +627,7 @@ export default function App() {
         method: "POST",
         headers: { "X-Domain-Key": ownerKey },
         body: JSON.stringify({
-          domain_id: domain.id,
+          domain_id: target.id,
           authorization_confirmed: true,
           notify_email: trimmedEmail,
         }),
@@ -665,7 +638,7 @@ export default function App() {
         ACTIVE_SCAN_STORAGE_KEY,
         JSON.stringify({
           scan: createdScan,
-          domain,
+          domain: target,
           notifyEmail: trimmedEmail,
         }),
       );
@@ -676,8 +649,8 @@ export default function App() {
         return;
       }
       if (err.status === 409) {
-        const ownerKey = sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`);
-        if (ownerKey && (await attachActiveScan(domain, ownerKey))) {
+        const ownerKey = sessionStorage.getItem(`scannerv3-owner:${target.hostname}`);
+        if (ownerKey && (await attachActiveScan(target, ownerKey))) {
           setError("");
           return;
         }
@@ -689,11 +662,11 @@ export default function App() {
   }
 
   async function cancelActiveScan() {
-    if (!scan || !domain) return;
+    if (!scan || !target) return;
     setCancelBusy(true);
     setError("");
     try {
-      const ownerKey = sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`);
+      const ownerKey = sessionStorage.getItem(`scannerv3-owner:${target.hostname}`);
       if (ownerKey) {
         await request<ScanJob>(`/api/v1/scans/${scan.id}/cancel`, {
           method: "POST",
@@ -703,7 +676,6 @@ export default function App() {
       sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
       setScan(null);
       setReport(null);
-      setLiveFailedEngines({});
     } catch (reason) {
       const err = reason as Error & { status?: number };
       if (err.status === 401) {
@@ -720,8 +692,8 @@ export default function App() {
     if (!report) return;
     setError("");
     try {
-      const ownerKey = domain
-        ? sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`) ?? ""
+      const ownerKey = target
+        ? sessionStorage.getItem(`scannerv3-owner:${target.hostname}`) ?? ""
         : "";
       const adminKey = sessionStorage.getItem(ADMIN_STORAGE_KEY) ?? "";
       const path = `/api/v1/scans/${report.scan_id}/artifacts/${encodeURIComponent(toolName)}`;
@@ -733,7 +705,7 @@ export default function App() {
         },
       });
       if (!response.ok) {
-        throw new Error(`${toolName} ham çıktısı indirilemedi (HTTP ${response.status}).`);
+        throw new Error(`Ham çıktı indirilemedi (HTTP ${response.status}).`);
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -745,7 +717,7 @@ export default function App() {
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Motor çıktısı indirilemedi.");
+      setError(reason instanceof Error ? reason.message : "Ham çıktı indirilemedi.");
     }
   }
 
@@ -754,8 +726,8 @@ export default function App() {
     setArchiveBusy(true);
     setError("");
     try {
-      const ownerKey = domain
-        ? sessionStorage.getItem(`scannerv3-owner:${domain.hostname}`) ?? ""
+      const ownerKey = target
+        ? sessionStorage.getItem(`scannerv3-owner:${target.hostname}`) ?? ""
         : "";
       const adminKey = sessionStorage.getItem(ADMIN_STORAGE_KEY) ?? "";
       const path = `/api/v1/scans/${report.scan_id}/artifacts-archive`;
@@ -773,7 +745,7 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `bersez-${report.scan_id.slice(0, 8)}-motor-arsivi.zip`;
+      link.download = `bersez-${report.scan_id.slice(0, 8)}-analiz-arsivi.zip`;
       document.body.append(link);
       link.click();
       link.remove();
@@ -836,10 +808,9 @@ export default function App() {
     sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
     setAddress("");
     setNotifyEmail("");
-    setDomain(null);
+    setTarget(null);
     setScan(null);
     setReport(null);
-    setLiveFailedEngines({});
     setAuthorizationConfirmed(false);
     setError("");
   }
@@ -939,7 +910,7 @@ export default function App() {
           <div className="nav-meta">
             <span className="signal-tag">
               <span className="signal-dot" />
-              <span>{ENGINE_PIPELINE.length} Güvenlik Motoru Aktif</span>
+              <span>Güvenlik Denetim Hattı Aktif</span>
             </span>
             <button className="whisper-btn" onClick={handleLogout} type="button">
               Oturumu Kilitle
@@ -973,7 +944,7 @@ export default function App() {
                   setAddress(e.target.value);
                   if (error) setError("");
                 }}
-                placeholder="Hedef alan adını yazın — ör. bersez.tech"
+                placeholder="Hedef web adresini yazın — ör. bersez.tech"
                 type="text"
                 value={address}
               />
@@ -1004,33 +975,22 @@ export default function App() {
               {error}
             </p>
           )}
-
-          {!domain && !scan && !report && (
-            <div className="engine-ticker" aria-label="Aktif güvenlik motorları">
-              {ENGINE_PIPELINE.map((eng) => (
-                <span className="ticker-item" key={eng.key}>
-                  <b>{eng.label}</b>
-                  <i>{eng.tag}</i>
-                </span>
-              ))}
-            </div>
-          )}
         </section>
 
-        {!domain && !scan && !report && (
+        {!target && !scan && !report && (
           <section className="showcase-grid" aria-label="Mimari genel bakış">
             <article className="spot-card spot-wide">
               <div className="spot-content">
                 <span className="kicker">01 · TAM ORKESTRASYON</span>
-                <h3>11 Motorlu Otomatik OWASP Top 10 Denetim Hattı</h3>
+                <h3>Otomatik OWASP Top 10 Denetim Hattı</h3>
                 <p>
-                  ZAP, Wapiti, Nuclei (CVE), Nikto, ffuf, Aktif Web, CMSeeK, Shodan,
-                  Observatory, SSLyze ve Nmap tek tıkla izole konteynerde sırayla çalışır.
+                  Web uygulaması, ağ servisleri, TLS/SSL yapılandırması ve güvenlik
+                  başlıkları tek tıkla izole konteyner ortamında sırayla analiz edilir.
                 </p>
                 <div className="mini-pipeline" aria-hidden="true">
                   <span>Hedef</span>
                   <span>→</span>
-                  <span>11 Motor</span>
+                  <span>Derin Analiz</span>
                   <span>→</span>
                   <span>Yapay Zekâ</span>
                   <span>→</span>
@@ -1061,7 +1021,7 @@ export default function App() {
                 <span className="kicker">03 · OTOMATİK TESLİMAT</span>
                 <h3>Kod Çözümlü PDF &amp; Ham Veri Arşivi</h3>
                 <p>
-                  Tarama bittiğinde teknolojiye özel çözüm kodlu PDF rapor ve 11 motorun ham
+                  Tarama bittiğinde teknolojiye özel çözüm kodlu PDF rapor ve ham analiz
                   çıktıları (ZIP) doğrudan e-posta adresinize gönderilir.
                 </p>
                 <code className="mini-code" aria-hidden="true">
@@ -1072,13 +1032,13 @@ export default function App() {
           </section>
         )}
 
-        {/* Adım 2: E-posta & Yetki Onayı (Doğrulama Engeli Yok) */}
-        {domain && !scan && (
+        {/* Adım 2: E-posta & Yetki Onayı */}
+        {target && !scan && (
           <section className="glass-sheet verify-sheet" aria-live="polite">
             <div className="sheet-top">
               <div>
-                <span className="kicker">HEDEF HAZIR · 11 MOTOR OTOMATİK</span>
-                <h2 className="sheet-domain">{domain.hostname}</h2>
+                <span className="kicker">HEDEF HAZIR</span>
+                <h2 className="sheet-domain">{target.hostname}</h2>
               </div>
               <span className="status-chip chip-ok">Taramaya Hazır ✓</span>
             </div>
@@ -1095,9 +1055,8 @@ export default function App() {
                 lineHeight: 1.55,
               }}
             >
-              <strong>Tam Kapsamlı Denetim:</strong> Tüm 11 güvenlik motoru (OWASP ZAP,
-              Wapiti, Nuclei/CVE, Nikto, ffuf, Aktif Web + Brute-Force Hız Sınırı, CMSeeK,
-              Shodan, Observatory, SSLyze, Nmap) otomatik olarak sırayla yürütülür.
+              <strong>Tam Kapsamlı Denetim:</strong> Hedef uygulama üzerinde web, ağ,
+              TLS/SSL ve güvenlik yapılandırması kontrolleri otomatik olarak sırayla yürütülür.
             </div>
 
             <div style={{ margin: "16px 0" }}>
@@ -1139,7 +1098,7 @@ export default function App() {
               />
               <small style={{ display: "block", marginTop: 6, color: "#94a3b8", fontSize: 12 }}>
                 Tarama tamamlandığında (veya iptal/hata durumunda) kod çözümlü PDF rapor ve
-                ham motor verileri (ZIP) otomatik olarak bu adrese gönderilir.
+                ham analiz verileri (ZIP) otomatik olarak bu adrese gönderilir.
               </small>
             </div>
 
@@ -1154,7 +1113,7 @@ export default function App() {
                 <span className="switch-thumb" />
               </span>
               <span className="switch-text">
-                <strong>{domain.hostname}</strong> üzerinde aktif güvenlik testi yapmaya
+                <strong>{target.hostname}</strong> üzerinde aktif güvenlik testi yapmaya
                 yetkim olduğunu onaylıyorum.
               </span>
             </label>
@@ -1167,7 +1126,7 @@ export default function App() {
                 type="button"
               >
                 <span className="beam-btn-inner">
-                  <span>{busy ? "Başlatılıyor" : "Tam Denetimi Başlat (11 Motor)"}</span>
+                  <span>{busy ? "Başlatılıyor" : "Tam Denetimi Başlat"}</span>
                   <ArrowMark />
                 </span>
               </button>
@@ -1178,10 +1137,10 @@ export default function App() {
           </section>
         )}
 
-        {/* Canlı Tarama Telemetri Merkezi */}
+        {/* Canlı Tarama Durumu */}
         {scan && (
           <section className="glass-sheet telemetry-sheet" aria-live="polite">
-            <div className="telemetry-grid">
+            <div className="telemetry-grid" style={{ gridTemplateColumns: "1fr" }}>
               <div className="telemetry-left">
                 <span className="kicker">CANLI TELEMETRİ</span>
                 <div className="telemetry-status-row">
@@ -1205,7 +1164,7 @@ export default function App() {
                 </div>
 
                 <div className="live-log">
-                  <span className="log-prefix">LOG</span>
+                  <span className="log-prefix">DURUM</span>
                   <span className={scan.status === "failed" ? "text-err" : ""}>
                     {scan.message.replace(/\[FAIL:[a-z_]+\]\s*/i, "")}
                   </span>
@@ -1234,73 +1193,6 @@ export default function App() {
                       Yeni Hedef Tara
                     </button>
                   )}
-                </div>
-              </div>
-
-              <div className="telemetry-right">
-                <span className="kicker">MOTOR YÜRÜTME MATRİSİ (11 MOTOR)</span>
-                <div className="matrix-list">
-                  {ENGINE_PIPELINE.map((item, idx) => {
-                    const total = ENGINE_PIPELINE.length;
-                    const startThreshold = 20 + Math.floor((idx / total) * 72);
-                    const endThreshold = 20 + Math.floor(((idx + 1) / total) * 72);
-
-                    const reportEngine = report?.engines?.find(
-                      (e) => e.tool_name === item.key,
-                    );
-                    const isFailed =
-                      Boolean(
-                        reportEngine &&
-                          ["failed", "timed_out"].includes(reportEngine.status),
-                      ) ||
-                      Boolean(liveFailedEngines[item.key]) ||
-                      (scan.status === "failed" &&
-                        scan.progress >= startThreshold &&
-                        scan.progress < endThreshold);
-
-                    const done =
-                      !isFailed &&
-                      (reportEngine?.status === "completed" ||
-                        scan.progress >= endThreshold ||
-                        scan.status === "completed");
-
-                    const active =
-                      !isFailed &&
-                      !done &&
-                      scan.status === "running" &&
-                      scan.progress >= startThreshold &&
-                      scan.progress < endThreshold;
-
-                    const st = isFailed
-                      ? "failed"
-                      : done
-                        ? "done"
-                        : active
-                          ? "active"
-                          : "wait";
-
-                    return (
-                      <div className={`matrix-row state-${st}`} key={item.key}>
-                        <div className="matrix-name">
-                          <span className="matrix-dot" />
-                          <strong>{item.label}</strong>
-                          <small>{item.tag}</small>
-                        </div>
-                        <span
-                          className="matrix-state"
-                          style={isFailed ? { color: "#fb7185" } : undefined}
-                        >
-                          {isFailed
-                            ? "Başarısız"
-                            : done
-                              ? "Tamamlandı"
-                              : active
-                                ? "Çalışıyor…"
-                                : "Bekliyor"}
-                        </span>
-                      </div>
-                    );
-                  })}
                 </div>
               </div>
             </div>
@@ -1429,7 +1321,7 @@ export default function App() {
                   role="tab"
                   type="button"
                 >
-                  Altyapı &amp; Motorlar
+                  Altyapı &amp; Çıktılar
                 </button>
               </div>
             )}
@@ -1528,8 +1420,6 @@ export default function App() {
                                 <div className="finding-tags">
                                   <span>{finding.owasp_category}</span>
                                   <span>·</span>
-                                  <span>{finding.source_tool}</span>
-                                  <span>·</span>
                                   <span>{finding.location}</span>
                                 </div>
                               </div>
@@ -1626,7 +1516,7 @@ export default function App() {
                 </div>
 
                 <h3 className="pane-heading" style={{ marginTop: 28 }}>
-                  Motor Telemetri Özeti
+                  Analiz Çıktıları
                 </h3>
                 <div className="infra-grid">
                   {report.engines.map((engine) => {

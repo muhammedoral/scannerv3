@@ -1,0 +1,65 @@
+﻿
+Path                                                                                    LineNumber Line                                                                                                           
+----                                                                                    ---------- ----                                                                                                           
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\audit_log.py                         38     metadata: dict[str, Any] | None = None,                                                                    
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\audit_log.py                         51         metadata_json=metadata,                                                                                
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\audit_log.py                         68             "metadata": entry.metadata_json,                                                                   
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\config.py                            15     domain_verification_required: bool = False                                                                 
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\domain_verification.py                6 DNS_RECORD_PREFIX = "_bersez-verify"                                                                           
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\domain_verification.py               18 def issue_dns_challenge(hostname: str) -> tuple[str, str, str]:                                                
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\domain_verification.py               20     record_name = f"{DNS_RECORD_PREFIX}.{hostname.strip().lower().rstrip('.')}"                                
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\domain_verification.py               30 def check_dns_txt_ownership(hostname: str, expected_token_hash: str | None) -> bool:                           
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\domain_verification.py               34     record_fqdn = f"{DNS_RECORD_PREFIX}.{hostname.strip().lower().rstrip('.')}"                                
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\domain_verification.py               38         import dns.resolver  # type: ignore[import-not-found]                                                  
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\domain_verification.py               40         answers = dns.resolver.resolve(record_fqdn, "TXT", lifetime=6.0)                                       
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\main.py                              22 from app.domain_verification import issue_owner_key, owner_key_matches                                         
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\main.py                              37     VerifyDomainResponse,                                                                                      
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\main.py                             157     Base.metadata.create_all(bind=engine)                                                                      
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\main.py                             339     "/api/v1/domains/{domain_id}/verify",                                                                      
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\main.py                             340     response_model=VerifyDomainResponse,                                                                       
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\main.py                             342 def verify_domain(                                                                                             
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\main.py                             348 ) -> VerifyDomainResponse:                                                                                     
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\main.py                             381     return VerifyDomainResponse(id=domain.id, hostname=domain.hostname, verified=True)                         
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\main.py                             546         message="Tam tarama işi (11 motor) kuyruğa alındı; denetim kaydı oluşturuldu.",                        
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\main.py                             558         detail=f"Tam tarama başlatıldı ({target_url}) — tüm 11 motor, alıcı: {notify_email}.",                 
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\models.py                            79     metadata_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)                                    
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\notifier.py                          22 _STATUS_META: dict[str, tuple[str, str]] = {                                                                   
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\notifier.py                         512     status_label, badge_color = _STATUS_META.get(status, (status.upper(), "#0284c7"))                          
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\notifier.py                         681     status_label = _STATUS_META.get(status, (status.upper(), "#0284c7"))[0]                                    
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\schemas.py                           72     dns_record_name: str | None = None                                                                         
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\schemas.py                           73     dns_record_value: str | None = None                                                                        
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\schemas.py                           78 class VerifyDomainResponse(BaseModel):                                                                         
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\target_policy.py                     82 def _reject_private_dns_resolution(hostname: str) -> None:                                                     
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\target_policy.py                    171     _reject_private_dns_resolution(hostname)                                                                   
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\tasks.py                            202         scan.message = "Tarama işi arka plan worker'ı tarafından alındı; 11 motorlu tam denetim başlatılıyor." 
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\tasks.py                            215             if settings.domain_verification_required and not is_lab_target and scan.domain.verified_at is None:
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\engines\active_web_engine.py         12     ("/.git/HEAD", "high", "Git Depo Meta Verisi (.git/HEAD) Dışa Açık"),                                      
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\engines\active_web_engine.py         60         "Eski Nginx sürümü bilinen DNS çözümleyici bellek hatasından etkilenebilir.",                          
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\backend\app\engines\active_web_engine.py        127             tag == "meta"                                                                                      
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                     123 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";                                                  
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                     939           <div className="nav-meta">                                                                           
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                    1025                 <h3>11 Motorlu Otomatik OWASP Top 10 Denetim Hattı</h3>                                        
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                    1033                   <span>11 Motor</span>                                                                        
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                    1064                   Tarama bittiğinde teknolojiye özel çözüm kodlu PDF rapor ve 11 motorun ham                   
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                    1077           <section className="glass-sheet verify-sheet" aria-live="polite">                                    
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                    1080                 <span className="kicker">HEDEF HAZIR · 11 MOTOR OTOMATİK</span>                                
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                    1170                   <span>{busy ? "Başlatılıyor" : "Tam Denetimi Başlat (11 Motor)"}</span>                      
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                    1214                 <div className="telemetry-meta">                                                               
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                    1241                 <span className="kicker">MOTOR YÜRÜTME MATRİSİ (11 MOTOR)</span>                               
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\App.tsx                                    1321                 <p className="report-sub-meta">                                                                
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\pdfReport.ts                                 61 const SEVERITY_META: Record<                                                                                   
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\pdfReport.ts                                 87 const ENGINE_STATUS_META: Record<                                                                              
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\pdfReport.ts                                177             const arc = `<circle cx="56" cy="56" r="${r}" fill="none" stroke="${SEVERITY_META[s].color}" str...
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\pdfReport.ts                                217                 `<span style="display:block;height:100%;width:${((dist[s] / totalSeverity) * 100).toFixed(2)...
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\pdfReport.ts                                287           <span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${SEVERITY_MET...
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\pdfReport.ts                                288           ${SEVERITY_META[s].label}                                                                            
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\pdfReport.ts                                356       const sm = SEVERITY_META[f.severity] ?? SEVERITY_META.unknown;                                           
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\pdfReport.ts                                463         const st = ENGINE_STATUS_META[eng.status] ?? {                                                         
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\styles.css                                  454 .nav-meta {                                                                                                    
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\styles.css                                  993 .telemetry-meta {                                                                                              
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\styles.css                                 1094 .report-sub-meta {                                                                                             
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\vite-env.d.ts                                 3 interface ImportMetaEnv {                                                                                      
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\vite-env.d.ts                                 7 interface ImportMeta {                                                                                         
+C:\Users\Yusuf\OneDrive\Desktop\scannerv3-main\src\vite-env.d.ts                                 8   readonly env: ImportMetaEnv;                                                                                 
+
+

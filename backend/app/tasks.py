@@ -10,13 +10,10 @@ from app.config import settings
 from app.database import SessionLocal
 from app.engines.active_web_engine import run_active_web_engine
 from app.engines.base import EngineResult
-from app.engines.cmseek_engine import run_cmseek_engine
 from app.engines.fuzz_engine import run_fuzz_engine
 from app.engines.nikto_engine import run_nikto_engine
 from app.engines.nmap_engine import run_nmap_engine
 from app.engines.nuclei_engine import run_nuclei_engine
-from app.engines.observatory_engine import run_observatory_engine
-from app.engines.shodan_engine import run_shodan_engine
 from app.engines.ssl_engine import run_ssl_engine
 from app.engines.wapiti_engine import run_wapiti_engine
 from app.engines.zap_engine import run_zap_engine
@@ -48,18 +45,15 @@ _SEVERITY_RANK: dict[str, int] = {
     "critical": 4,
 }
 
-_ENGINE_STAGES: tuple[tuple[str, str, int, str, Callable[[str], EngineResult]], ...] = (
-    ("zap", "OWASP ZAP", 120, "Hedef web uygulamasında sayfa keşfi ve pasif/aktif güvenlik analizi yapılıyor.", run_zap_engine),
-    ("wapiti", "Wapiti", 120, "Form, girdi ve parametrelerde güvenlik zafiyetleri kontrol ediliyor.", run_wapiti_engine),
-    ("nuclei", "Nuclei", 120, "Teknoloji, yapılandırma ve güncel web CVE şablonlarıyla tarama yapılıyor.", run_nuclei_engine),
-    ("nikto", "Nikto", 120, "Sunucu başlıkları, dizinler ve eski bileşen kontrolleri yürütülüyor.", run_nikto_engine),
-    ("fuzz", "ffuf", 75, "Bağlantılar dışında gizli dizin ve dosya yolları keşfediliyor.", run_fuzz_engine),
-    ("active_web", "Aktif Web", 90, "Hassas dosya, sürüm/CVE, çerez, SRI, CORS, XSS/HTML, SQLi, brute-force hız sınırı ve upload kontrolleri yapılıyor.", run_active_web_engine),
-    ("cmseek", "CMSeeK", 60, "İçerik yönetim sistemi ve sürüm bilgisi tespit ediliyor.", run_cmseek_engine),
-    ("shodan", "Shodan", 45, "Hedef IP için açık servis ve CVE kayıtları kontrol ediliyor.", run_shodan_engine),
-    ("observatory", "Observatory", 45, "HTTP güvenlik başlıkları ve sıkılaştırma puanı değerlendiriliyor.", run_observatory_engine),
-    ("sslyze", "SSLyze", 60, "TLS/SSL sertifikası ve şifreleme protokolleri analiz ediliyor.", run_ssl_engine),
-    ("nmap", "Nmap", 55, "Açık portlar, servis sürümleri ve eski protokoller (-T4) taranıyor.", run_nmap_engine),
+_ENGINE_STAGES: tuple[tuple[str, int, str, Callable[[str], EngineResult]], ...] = (
+    ("zap", 120, "Hedef web uygulamasında sayfa keşfi ve güvenlik analizi yapılıyor.", run_zap_engine),
+    ("wapiti", 120, "Form, girdi ve parametrelerde güvenlik zafiyetleri kontrol ediliyor.", run_wapiti_engine),
+    ("nuclei", 120, "Teknoloji, yapılandırma ve güncel güvenlik şablonlarıyla tarama yapılıyor.", run_nuclei_engine),
+    ("nikto", 120, "Sunucu başlıkları, dizinler ve bileşen yapılandırmaları denetleniyor.", run_nikto_engine),
+    ("fuzz", 75, "Gizli dizin ve dosya yolları kontrol ediliyor.", run_fuzz_engine),
+    ("active_web", 90, "Uygulama katmanı güvenlik kontrolleri (çerez, başlık, erişim ve girdi) yürütülüyor.", run_active_web_engine),
+    ("sslyze", 60, "TLS/SSL sertifikası ve şifreleme protokolleri analiz ediliyor.", run_ssl_engine),
+    ("nmap", 55, "Açık ağ portları ve servis yapılandırmaları taranıyor.", run_nmap_engine),
 )
 
 
@@ -70,7 +64,6 @@ def _is_scan_cancelled(session: Session, scan: Scan) -> bool:
 
 def _execute_stage_safely(
     engine_key: str,
-    label: str,
     timeout_seconds: int,
     run_engine: Callable[[str], EngineResult],
     target_url: str,
@@ -85,7 +78,7 @@ def _execute_stage_safely(
             tool_name=engine_key,
             status="failed",
             findings=[],
-            raw_summary={"message": f"{label} geçersiz çıktı döndürdü; diğer motora geçildi."},
+            raw_summary={"message": "Aşama geçersiz çıktı döndürdü; sonraki adıma geçildi."},
             severity_hints={},
         )
     except (FutureTimeoutError, subprocess.TimeoutExpired):
@@ -95,7 +88,7 @@ def _execute_stage_safely(
             status="timed_out",
             findings=[],
             raw_summary={
-                "message": f"{label} {timeout_seconds} saniye içinde yanıt vermedi; iptal edilip sıradaki motora geçildi."
+                "message": f"Aşama {timeout_seconds} saniye içinde yanıt vermedi; sonraki adıma geçildi."
             },
             severity_hints={},
         )
@@ -106,7 +99,7 @@ def _execute_stage_safely(
             status="failed",
             findings=[],
             raw_summary={
-                "message": f"{label} başarısız oldu ({type(exc).__name__}); sıradaki motora geçildi."
+                "message": f"Aşama tamamlanamadı ({type(exc).__name__}); sonraki adıma geçildi."
             },
             severity_hints={},
         )
@@ -134,8 +127,9 @@ def _build_deduped_fallback(
             eff_sev = f.severity
             if key in seen:
                 desc = str(seen[key]["description"])
-                if eng.tool_name not in desc:
-                    seen[key]["description"] = f"{desc} (Ayrıca {eng.tool_name} motoru da tespit etti.)"
+                note = "Birden fazla analiz aşaması tarafından doğrulandı."
+                if note not in desc:
+                    seen[key]["description"] = f"{desc} ({note})"
                 prev_sev = str(seen[key]["severity"])
                 if _SEVERITY_RANK.get(eff_sev, 1) > _SEVERITY_RANK.get(prev_sev, 1):
                     seen[key]["severity"] = eff_sev
@@ -144,7 +138,7 @@ def _build_deduped_fallback(
             seen[key] = {
                 "title": tr_title or f.title,
                 "severity": eff_sev,
-                "owasp_category": "N/A (Bilgilendirme)" if eff_sev == "info" else "Motor Bulgusu",
+                "owasp_category": "N/A (Bilgilendirme)" if eff_sev == "info" else "Güvenlik Bulgusu",
                 "source_tool": eng.tool_name,
                 "location": f.url or target_url,
                 "threat_scenario": f.description,
@@ -156,7 +150,7 @@ def _build_deduped_fallback(
                 "business_continuity_impact": "İnceleme gerektirir.",
                 "risk_rationale": f.description,
                 "risk_treatment": "Kabul" if eff_sev == "info" else "Azaltma",
-                "description": f"{f.description} (Tespit eden: {eng.tool_name})",
+                "description": f.description,
                 "short_term_actions": ["İlgili bulguyu doğrulayıp yapılandırmayı gözden geçirin."],
                 "long_term_actions": ["Düzenli güvenlik taraması ve yama yönetimi uygulayın."],
                 "remediation_code": "// İlgili servis veya uygulama yapılandırmasını güncelleyin.",
@@ -176,7 +170,7 @@ def _build_deduped_fallback(
         "detected_stack": collect_detected_stack(engine_results),
         "executive_summary": (
             f"Yapay zekâ analiz aşaması tamamlanamadı ({reason}); "
-            "çalışan motorların tekilleştirilmiş bulguları ve ISO/IEC 27005 risk skoru aşağıda listelendi."
+            "tekilleştirilmiş bulgular ve ISO/IEC 27005 risk skoru aşağıda listelendi."
         ),
         "finding_locations_summary": None,
         "findings": items,
@@ -199,7 +193,7 @@ def prepare_scan(
         recipient = scan.notify_email
         scan.status = "running"
         scan.progress = 5
-        scan.message = "Tarama işi arka plan worker'ı tarafından alındı; 11 motorlu tam denetim başlatılıyor."
+        scan.message = "Tarama işi arka plan worker'ı tarafından alındı; güvenlik denetimi başlatılıyor."
         scan.updated_at = utc_now()
         session.commit()
 
@@ -211,9 +205,7 @@ def prepare_scan(
             if is_lab_target and not settings.lab_mode_enabled:
                 raise TargetPolicyError("Yerel laboratuvar modu etkin değil.")
             if scan.domain.hostname != target_hostname:
-                raise TargetPolicyError("Tarama hedefi doğrulanmış alan adı ile eşleşmiyor.")
-            if settings.domain_verification_required and not is_lab_target and scan.domain.verified_at is None:
-                raise TargetPolicyError("Alan adı sahipliği doğrulanmamış.")
+                raise TargetPolicyError("Tarama hedefi kayıtlı hedef adresiyle eşleşmiyor.")
 
             if _is_scan_cancelled(session, scan):
                 return
@@ -227,20 +219,19 @@ def prepare_scan(
             active_stages = list(_ENGINE_STAGES)
             total_stages = len(active_stages)
 
-            for idx, (engine_key, label, timeout_sec, desc, run_engine) in enumerate(active_stages):
+            for idx, (engine_key, timeout_sec, desc, run_engine) in enumerate(active_stages):
                 if _is_scan_cancelled(session, scan):
                     logger.info("Scan %s cancelled before stage %s; stopping.", scan_id, engine_key)
                     return
 
                 stage_progress = 20 + int((idx / total_stages) * 72)
                 scan.progress = stage_progress
-                scan.message = f"Aşama {idx + 1}/{total_stages} — {label}: {desc}"
+                scan.message = f"Aşama {idx + 1}/{total_stages} — {desc}"
                 scan.updated_at = utc_now()
                 session.commit()
 
                 engine_result = _execute_stage_safely(
                     engine_key,
-                    label,
                     timeout_sec,
                     run_engine,
                     allowed_target,
@@ -254,10 +245,7 @@ def prepare_scan(
                 next_progress = 20 + int(((idx + 1) / total_stages) * 72)
                 if engine_result.status in {"failed", "timed_out"}:
                     scan.progress = next_progress
-                    scan.message = (
-                        f"[FAIL:{engine_key}] {label} başarısız oldu/zaman aşımına uğradı; "
-                        "sıradaki motora geçiliyor."
-                    )
+                    scan.message = f"Aşama {idx + 1}/{total_stages} zaman aşımına uğradı veya tamamlanamadı; sonraki aşamaya geçiliyor."
                     scan.updated_at = utc_now()
                     session.commit()
 
@@ -265,9 +253,7 @@ def prepare_scan(
                 return
 
             scan.progress = 96
-            scan.message = (
-                f"Son Aşama — {settings.llm_provider.title()}, bulguları yanlış alarmlardan arındırıp kod çözümlü Türkçe rapor hazırlıyor."
-            )
+            scan.message = "Son Aşama — Bulgular analiz ediliyor ve çözüm kodlu Türkçe rapor hazırlanıyor."
             scan.updated_at = utc_now()
             session.commit()
 
@@ -311,7 +297,7 @@ def prepare_scan(
             session.add(ScanReport(scan_id=scan.id, results=report))
             scan.status = "completed"
             scan.progress = 100
-            scan.message = "Denetim tamamlandı: Kod çözümlü Türkçe PDF rapor ve ham motor çıktıları hazır."
+            scan.message = "Denetim tamamlandı: Kod çözümlü Türkçe PDF rapor ve ham analiz çıktıları hazır."
             scan.updated_at = utc_now()
             session.commit()
 

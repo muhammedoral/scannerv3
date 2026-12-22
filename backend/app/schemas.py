@@ -69,16 +69,7 @@ class DomainChallengeResponse(BaseModel):
     id: str
     hostname: str
     verified: bool
-    dns_record_name: str | None = None
-    dns_record_value: str | None = None
-    expires_at: datetime | None = None
     owner_key: str | None = None
-
-
-class VerifyDomainResponse(BaseModel):
-    id: str
-    hostname: str
-    verified: bool
 
 
 class ScanCreateRequest(BaseModel):
@@ -340,7 +331,7 @@ class AIAnalysisResult(BaseModel):
 class ScanReportResponse(BaseModel):
     scan_id: str
     target_url: str
-    scan_mode: Literal["public", "lab"] = "public"
+    scan_mode: Literal["public", "external", "lab"] = "public"
     checked_at: datetime
     checked_ip: str | None
     http_status: int | None

@@ -70,18 +70,15 @@ const SEVERITY_META: Record<
   unknown: { label: "Belirsiz", color: "#64748b", bg: "#f1f5f9", text: "#334155" },
 };
 
-const ENGINE_TITLES: Record<string, string> = {
-  zap: "OWASP ZAP — Spider & Web Analizi",
-  wapiti: "Wapiti — Form & Parametre Zafiyetleri",
-  nuclei: "Nuclei — Güvenlik Şablonları",
-  nikto: "Nikto — Sunucu & Dizin Kontrolleri",
-  fuzz: "ffuf — Gizli Yol Keşfi",
-  active_web: "Aktif Web — OWASP Top 10 Kontrolleri",
-  cmseek: "CMSeeK — CMS & Sürüm Tespiti",
-  shodan: "Shodan InternetDB — IP & CVE Gözlemleri",
-  observatory: "Mozilla Observatory — HTTP Başlık Puanı",
-  sslyze: "SSLyze — TLS/SSL & Sertifika Analizi",
-  nmap: "Nmap — Portlar & Servis Sürümleri (-T4)",
+const STAGE_TITLES: Record<string, string> = {
+  zap: "Web Uygulama ve Sayfa Keşfi",
+  wapiti: "Form ve Parametre Zafiyet Analizi",
+  nuclei: "Şablon ve Güncel CVE Analizi",
+  nikto: "Sunucu ve Dizin Yapılandırma Kontrolü",
+  fuzz: "Gizli Yol ve Kaynak Keşfi",
+  active_web: "OWASP Top 10, Çerez, Hız Sınırı ve SRI Kontrolü",
+  sslyze: "TLS/SSL ve Sertifika Analizi",
+  nmap: "Açık Portlar ve Servis Sürüm Analizi",
 };
 
 const ENGINE_STATUS_META: Record<
@@ -372,7 +369,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
               <div style="flex:1;min-width:0;">
                 <div style="font-size:13px;font-weight:700;color:#0f172a;line-height:1.35;">${esc(f.title)}</div>
                 <div style="font-size:10px;color:#475569;margin-top:3px;font-family:ui-monospace,Consolas,monospace;word-break:break-word;">
-                  ${esc(f.owasp_category)} · ${esc(f.source_tool)} · ${esc(f.location)}
+                  ${esc(f.owasp_category)} · ${esc(f.location)}
                 </div>
               </div>
             </div>
@@ -456,9 +453,9 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     );
   }
 
-  // 7. Motor Telemetri Özeti
+  // 7. Analiz Aşamaları Özeti
   if (report.engines.length > 0) {
-    const engineRows = report.engines
+    const stageRows = report.engines
       .map((eng) => {
         const st = ENGINE_STATUS_META[eng.status] ?? {
           label: eng.status,
@@ -472,7 +469,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
         return `
           <div style="border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;padding:8px 10px;margin-bottom:7px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <strong style="font-size:11.5px;color:#0f172a;">${esc(ENGINE_TITLES[eng.tool_name] ?? eng.tool_name)}</strong>
+              <strong style="font-size:11.5px;color:#0f172a;">${esc(STAGE_TITLES[eng.tool_name] ?? "Güvenlik Analizi")}</strong>
               <span style="padding:2px 8px;border-radius:99px;background:${st.bg};color:${st.color};font-size:9.5px;font-weight:700;">${st.label}</span>
             </div>
             <div style="font-size:10.5px;color:#334155;margin-top:3px;">${esc(msg)} · <strong>${eng.findings.length}</strong> ham bulgu</div>
@@ -483,9 +480,9 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     blocks.push(
       createBlock(`
         <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;border-bottom:1px solid #cbd5e1;padding-bottom:5px;">
-          Motor Telemetri Özeti
+          Analiz Aşamaları Özeti
         </div>
-        ${engineRows}
+        ${stageRows}
       `),
     );
   }

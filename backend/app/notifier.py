@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
+from typing import Any
 
 from app.config import settings
 
@@ -30,10 +31,6 @@ _DEJAVU_FONT_CANDIDATES: tuple[tuple[str, str], ...] = (
     (
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    ),
-    (
-        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
     ),
     (
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -122,11 +119,12 @@ def _build_pure_python_pdf(lines: Sequence[tuple[str, bool]]) -> bytes:
     if current_ops or not pages:
         pages.append(current_ops)
 
-    objects: list[bytes] = []
-    objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
-    objects.append(b"")
-    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
-    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>")
+    objects: list[bytes] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+    ]
 
     page_obj_ids: list[int] = []
     for page_ops in pages:
@@ -193,16 +191,21 @@ def _build_fpdf_turkish_pdf(
     risk_level: str | None,
     executive_summary: str | None,
     detected_stack: Sequence[str],
-    findings: Sequence[Mapping[str, object]],
-    engines: Sequence[Mapping[str, object]],
+    findings: Sequence[Mapping[str, Any]],
+    engines: Sequence[Mapping[str, Any]],
 ) -> bytes | None:
     try:
-        from fpdf import FPDF  # type: ignore[import-not-found]
-    except ImportError:
+        import importlib
+
+        fpdf_module = importlib.import_module("fpdf")
+        pdf_cls = getattr(fpdf_module, "FPDF", None)
+        if pdf_cls is None:
+            return None
+    except Exception:
         return None
 
     try:
-        pdf = FPDF()
+        pdf = pdf_cls()
         pdf.set_auto_page_break(auto=True, margin=15)
         pdf.add_page()
 
@@ -217,7 +220,7 @@ def _build_fpdf_turkish_pdf(
             family = "Helvetica"
             use_ascii = True
 
-        def clean(val: object) -> str:
+        def clean(val: Any) -> str:
             s = str(val or "").replace("\r", "")
             return _to_ascii_safe(s) if use_ascii else s
 
@@ -231,7 +234,11 @@ def _build_fpdf_turkish_pdf(
         pdf.cell(
             0,
             10,
-            clean("BERSEZ GUVENLIK DENETIM RAPORU" if use_ascii else "BERSEZ GÜVENLİK DENETİM RAPORU"),
+            clean(
+                "BERSEZ GUVENLIK DENETIM RAPORU"
+                if use_ascii
+                else "BERSEZ GÜVENLİK DENETİM RAPORU"
+            ),
             new_x="LMARGIN",
             new_y="NEXT",
             fill=True,
@@ -339,7 +346,7 @@ def _build_fpdf_turkish_pdf(
                 raw_sum = eng.get("raw_summary")
                 eng_msg = (
                     str(raw_sum.get("message", ""))
-                    if isinstance(raw_sum, dict)
+                    if isinstance(raw_sum, Mapping)
                     else ""
                 )
                 pdf.multi_cell(
@@ -370,8 +377,8 @@ def _build_report_pdf_bytes(
     risk_level: str | None,
     executive_summary: str | None,
     detected_stack: Sequence[str],
-    findings: Sequence[Mapping[str, object]],
-    engines: Sequence[Mapping[str, object]],
+    findings: Sequence[Mapping[str, Any]],
+    engines: Sequence[Mapping[str, Any]],
 ) -> bytes:
     fpdf_bytes = _build_fpdf_turkish_pdf(
         scan_id=scan_id,
@@ -461,15 +468,15 @@ def _build_report_pdf_bytes(
             eng_findings = eng.get("findings")
             count = len(eng_findings) if isinstance(eng_findings, list) else 0
             raw_sum = eng.get("raw_summary")
-            eng_msg = str(raw_sum.get("message", "")) if isinstance(raw_sum, dict) else ""
+            eng_msg = str(raw_sum.get("message", "")) if isinstance(raw_sum, Mapping) else ""
             lines.append((f"- {tool_name} [{eng_status}] ({count} ham bulgu): {eng_msg}", False))
 
     return _build_pure_python_pdf(lines)
 
 
 def _build_artifacts_zip_bytes(
-    report_data: Mapping[str, object] | None,
-    engines: Sequence[Mapping[str, object]],
+    report_data: Mapping[str, Any] | None,
+    engines: Sequence[Mapping[str, Any]],
 ) -> bytes | None:
     if not report_data and not engines:
         return None
@@ -490,7 +497,7 @@ def _build_artifacts_zip_bytes(
                 json.dumps(eng, ensure_ascii=False, indent=2),
             )
             raw_summary = eng.get("raw_summary")
-            if isinstance(raw_summary, dict) and isinstance(raw_summary.get("raw_xml"), str):
+            if isinstance(raw_summary, Mapping) and isinstance(raw_summary.get("raw_xml"), str):
                 zf.writestr(f"{safe_folder}/{safe_folder}-ham.xml", raw_summary["raw_xml"])
     return buf.getvalue()
 
@@ -506,7 +513,7 @@ def _build_email_bodies(
     risk_level: str | None,
     findings_count: int | None,
     executive_summary: str | None,
-    top_findings: Sequence[Mapping[str, object]] | None,
+    top_findings: Sequence[Mapping[str, Any]] | None,
     attached_files: Sequence[str],
 ) -> tuple[str, str]:
     status_label, badge_color = _STATUS_META.get(status, (status.upper(), "#0284c7"))
@@ -609,7 +616,8 @@ def _send_smtp_sync(
         else ""
     )
     sender = (settings.smtp_from_email or settings.smtp_username or "").strip()
-    if not sender or not settings.smtp_username.strip() or not password:
+    username = (settings.smtp_username or "").strip()
+    if not sender or not username or not password:
         detail = "SMTP_USERNAME, SMTP_PASSWORD veya SMTP_FROM_EMAIL eksik."
         logger.warning("E-posta gönderimi atlandı: %s", detail)
         return False, detail
@@ -632,14 +640,14 @@ def _send_smtp_sync(
     try:
         if settings.smtp_port == 465:
             with smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=25) as server:
-                server.login(settings.smtp_username.strip(), password)
+                server.login(username, password)
                 server.send_message(msg)
         else:
             with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=25) as server:
                 server.ehlo()
                 server.starttls()
                 server.ehlo()
-                server.login(settings.smtp_username.strip(), password)
+                server.login(username, password)
                 server.send_message(msg)
         detail = f"E-posta başarıyla gönderildi -> {recipient}"
         logger.info("BERSEZ bildirim e-postası gönderildi: %s -> %s", subject, recipient)
@@ -662,9 +670,9 @@ def send_scan_notification(
     risk_level: str | None = None,
     findings_count: int | None = None,
     executive_summary: str | None = None,
-    top_findings: Sequence[Mapping[str, object]] | None = None,
-    report_data: Mapping[str, object] | None = None,
-    partial_engines: Sequence[Mapping[str, object]] | None = None,
+    top_findings: Sequence[Mapping[str, Any]] | None = None,
+    report_data: Mapping[str, Any] | None = None,
+    partial_engines: Sequence[Mapping[str, Any]] | None = None,
     async_send: bool = True,
 ) -> tuple[bool, str]:
     if not settings.smtp_enabled:
@@ -682,20 +690,22 @@ def send_scan_notification(
     score_tag = f" [Skor: {security_score}/100]" if security_score is not None else ""
     subject = f"[BERSEZ] {status_label}: {target_url}{score_tag}"
 
-    engines_list: list[Mapping[str, object]] = []
-    raw_engines = report_data.get("engines") if report_data else None
+    engines_list: list[Mapping[str, Any]] = []
+    raw_engines = report_data.get("engines") if isinstance(report_data, Mapping) else None
     if isinstance(raw_engines, list):
         engines_list = [e for e in raw_engines if isinstance(e, Mapping)]
     elif partial_engines:
-        engines_list = list(partial_engines)
+        engines_list = [e for e in partial_engines if isinstance(e, Mapping)]
 
-    findings_list: list[Mapping[str, object]] = list(top_findings or [])
-    raw_findings = report_data.get("findings") if report_data else None
+    findings_list: list[Mapping[str, Any]] = [
+        f for f in (top_findings or ()) if isinstance(f, Mapping)
+    ]
+    raw_findings = report_data.get("findings") if isinstance(report_data, Mapping) else None
     if not findings_list and isinstance(raw_findings, list):
         findings_list = [f for f in raw_findings if isinstance(f, Mapping)]
 
     stack_list: list[str] = []
-    raw_stack = report_data.get("detected_stack") if report_data else None
+    raw_stack = report_data.get("detected_stack") if isinstance(report_data, Mapping) else None
     if isinstance(raw_stack, list):
         stack_list = [str(item) for item in raw_stack if isinstance(item, str) and item.strip()]
 

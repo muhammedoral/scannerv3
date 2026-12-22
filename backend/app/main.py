@@ -34,7 +34,6 @@ from app.schemas import (
     ScanCreateRequest,
     ScanReportResponse,
     ScanResponse,
-    VerifyDomainResponse,
 )
 from app.target_policy import (
     LAB_TARGET_HOSTNAME,
@@ -335,52 +334,6 @@ def create_lab_challenge(
     return challenge
 
 
-@app.post(
-    "/api/v1/domains/{domain_id}/verify",
-    response_model=VerifyDomainResponse,
-)
-def verify_domain(
-    domain_id: str,
-    http_request: Request,
-    x_domain_key: str = Header(alias="X-Domain-Key"),
-    admin_key: str = Depends(require_admin_access),
-    db: Session = Depends(get_db),
-) -> VerifyDomainResponse:
-    domain = db.get(Domain, domain_id)
-    if domain is None:
-        raise HTTPException(status_code=404, detail="Alan adı kaydı bulunamadı.")
-
-    try:
-        resolve_scan_target(
-            domain.hostname,
-            lab_mode_enabled=settings.lab_mode_enabled,
-        )
-    except TargetPolicyError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-    access = db.get(DomainAccess, domain.id)
-    if access is None or not owner_key_matches(x_domain_key, access.owner_key_hash):
-        raise HTTPException(status_code=403, detail="Alan adı erişim anahtarı geçersiz.")
-
-    if domain.verified_at is None:
-        domain.verified_at = datetime.now(timezone.utc)
-        domain.verification_token_hash = None
-        domain.challenge_expires_at = None
-
-    record_audit_event(
-        db,
-        request=http_request,
-        actor_token=admin_key,
-        action="domain_verified",
-        outcome="allowed",
-        hostname=domain.hostname,
-        detail="Alan adı tarama için onaylandı.",
-        jsonl_path=AUDIT_JSONL_PATH,
-    )
-    db.commit()
-    return VerifyDomainResponse(id=domain.id, hostname=domain.hostname, verified=True)
-
-
 @app.get(
     "/api/v1/domains/{domain_id}/active-scan",
     response_model=ScanResponse | None,
@@ -543,7 +496,7 @@ def create_scan(
         authorization_confirmed=True,
         status="queued",
         progress=0,
-        message="Tam tarama işi (11 motor) kuyruğa alındı; denetim kaydı oluşturuldu.",
+        message="Tam tarama işi kuyruğa alındı; denetim kaydı oluşturuldu.",
     )
     db.add(scan)
     db.flush()
@@ -555,7 +508,7 @@ def create_scan(
         outcome="allowed",
         hostname=domain.hostname,
         scan_id=scan.id,
-        detail=f"Tam tarama başlatıldı ({target_url}) — tüm 11 motor, alıcı: {notify_email}.",
+        detail=f"Tam tarama başlatıldı ({target_url}), alıcı: {notify_email}.",
         jsonl_path=AUDIT_JSONL_PATH,
     )
     db.commit()
