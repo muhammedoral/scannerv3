@@ -103,6 +103,3 @@ def correlate_findings(
         )
         (candidates if weak_single_observation else confirmed).append(item)
     return confirmed, candidates
-```[cite: 10]
-
-Sıradaki dosya **`database.py`**; devam edelim mi?
