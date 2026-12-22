@@ -83,12 +83,32 @@ const STAGE_TITLES: Record<string, string> = {
 
 const ENGINE_STATUS_META: Record<
   string,
-  { label: string; bg: string; color: string }
+  { label: string; bg: string; color: string; summary: string }
 > = {
-  completed: { label: "Tamamlandı", bg: "#dcfce7", color: "#166534" },
-  partial: { label: "Kısmi", bg: "#fef3c7", color: "#92400e" },
-  failed: { label: "Başarısız", bg: "#ffe4e6", color: "#9f1239" },
-  timed_out: { label: "Zaman Aşımı", bg: "#ffe4e6", color: "#9f1239" },
+  completed: {
+    label: "Tamamlandı",
+    bg: "#dcfce7",
+    color: "#166534",
+    summary: "Analiz aşaması başarıyla tamamlandı.",
+  },
+  partial: {
+    label: "Kısmi",
+    bg: "#fef3c7",
+    color: "#92400e",
+    summary: "Analiz aşaması kısmi veriyle tamamlandı.",
+  },
+  failed: {
+    label: "Başarısız",
+    bg: "#ffe4e6",
+    color: "#9f1239",
+    summary: "Analiz aşaması tamamlanamadı; sonraki aşamalarla devam edildi.",
+  },
+  timed_out: {
+    label: "Zaman Aşımı",
+    bg: "#ffe4e6",
+    color: "#9f1239",
+    summary: "Analiz aşaması zaman aşımına uğradı; sonraki aşamalarla devam edildi.",
+  },
 };
 
 function esc(value: string | number | null | undefined): string {
@@ -453,7 +473,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     );
   }
 
-  // 7. Analiz Aşamaları Özeti
+  // 7. Analiz Aşamaları Özeti (Araç isimlerinden arındırılmış standart durum özeti)
   if (report.engines.length > 0) {
     const stageRows = report.engines
       .map((eng) => {
@@ -461,18 +481,15 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
           label: eng.status,
           bg: "#f1f5f9",
           color: "#334155",
+          summary: `Durum: ${eng.status}`,
         };
-        const msg =
-          typeof eng.raw_summary.message === "string"
-            ? eng.raw_summary.message
-            : `Durum: ${st.label}`;
         return `
           <div style="border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;padding:8px 10px;margin-bottom:7px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
               <strong style="font-size:11.5px;color:#0f172a;">${esc(STAGE_TITLES[eng.tool_name] ?? "Güvenlik Analizi")}</strong>
               <span style="padding:2px 8px;border-radius:99px;background:${st.bg};color:${st.color};font-size:9.5px;font-weight:700;">${st.label}</span>
             </div>
-            <div style="font-size:10.5px;color:#334155;margin-top:3px;">${esc(msg)} · <strong>${eng.findings.length}</strong> ham bulgu</div>
+            <div style="font-size:10.5px;color:#334155;margin-top:3px;">${esc(st.summary)} · <strong>${eng.findings.length}</strong> ham bulgu</div>
           </div>`;
       })
       .join("");

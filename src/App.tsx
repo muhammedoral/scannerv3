@@ -150,6 +150,13 @@ const ENGINE_STATUS_TR: Record<EngineResult["status"], string> = {
   timed_out: "Zaman Aşımı",
 };
 
+const ENGINE_STATUS_DESC: Record<EngineResult["status"], string> = {
+  completed: "Analiz aşaması başarıyla tamamlandı.",
+  partial: "Analiz aşaması kısmi veriyle tamamlandı.",
+  failed: "Analiz aşaması tamamlanamadı; sonraki aşamalarla devam edildi.",
+  timed_out: "Analiz aşaması zaman aşımına uğradı; sonraki aşamalarla devam edildi.",
+};
+
 const SEVERITY_LABELS: Severity[] = [
   "critical",
   "high",
@@ -254,7 +261,7 @@ function formatReportText(report: ScanReport): string {
         .map(
           (f, i) =>
             `${i + 1}. ${f.title} [${SEVERITY_TR[f.severity]}]\n` +
-            `   OWASP: ${f.owasp_category} | Kaynak: ${f.source_tool}\n` +
+            `   OWASP: ${f.owasp_category}\n` +
             `   Konum: ${f.location}\n` +
             `   Tehdit Senaryosu: ${f.threat_scenario}\n` +
             `   Etki: ${f.impact}\n` +
@@ -1521,13 +1528,12 @@ export default function App() {
                 <div className="infra-grid">
                   {report.engines.map((engine) => {
                     const msg =
-                      typeof engine.raw_summary.message === "string"
-                        ? engine.raw_summary.message
-                        : `Durum: ${ENGINE_STATUS_TR[engine.status]}`;
+                      ENGINE_STATUS_DESC[engine.status] ??
+                      `Durum: ${ENGINE_STATUS_TR[engine.status]}`;
                     return (
                       <div className="infra-card pdf-keep-together" key={engine.tool_name}>
                         <div className="infra-top">
-                          <strong>{ENGINE_TITLES[engine.tool_name] ?? engine.tool_name}</strong>
+                          <strong>{ENGINE_TITLES[engine.tool_name] ?? "Güvenlik Analizi"}</strong>
                           <span className={`eng-pill eng-${engine.status}`}>
                             {ENGINE_STATUS_TR[engine.status]}
                           </span>

@@ -1,4 +1,5 @@
 import json
+import logging
 import math
 import os
 import re
@@ -14,6 +15,8 @@ from pydantic import ValidationError
 from app.config import settings
 from app.engines.base import EngineFinding, EngineResult
 from app.schemas import AIAnalysisResult
+
+logger = logging.getLogger(__name__)
 
 GEMINI_REQUEST_TIMEOUT_SECONDS = 90
 GEMINI_MAX_REQUEST_BYTES = 1_000_000
@@ -84,12 +87,8 @@ _TOOL_NAME_ALIASES: dict[str, str] = {
     "aktif web": "active_web",
     "active web": "active_web",
     "active-web": "active_web",
-    "mozilla observatory": "observatory",
-    "http observatory": "observatory",
     "ssl": "sslyze",
     "tls": "sslyze",
-    "shodan internetdb": "shodan",
-    "cmseek": "cmseek",
     "nmap": "nmap",
     "nikto": "nikto",
     "nuclei": "nuclei",
@@ -581,8 +580,10 @@ def _prompt(summary_json: str, target_url: str | None = None) -> str:
         "DO NOT translate or distort standard cybersecurity/web terms, header names, protocols, or directives — "
         "keep terms such as CSP, unsafe-inline, XSS, SQLi, HSTS, TLS, SSL, WAF, SAN, CORS, COEP, COOP, CORP, "
         "Cache-Control, Set-Cookie, HttpOnly, SameSite, SRI, CVE, SPA, HTTP 200/301/404, and OWASP intact inside natural Turkish sentences. "
-        "Mention all tools listed in detected_by inside the description when multiple engines saw it. "
-        "For each finding, set source_tool to the exact tool_name string from INPUT_JSON "
+        "TOOL NAME MASKING RULE: Do NOT mention scanner or tool brand names (such as ZAP, OWASP ZAP, Wapiti, Nuclei, "
+        "Nikto, ffuf, Nmap, SSLyze) in titles, descriptions, threat_scenario, impact, or summaries; if multiple entries "
+        "in detected_by confirmed a finding, simply note 'Birden fazla analiz aşaması tarafından doğrulandı.' "
+        "For each finding, set the JSON field source_tool to the exact tool_name string from INPUT_JSON "
         '(for example "fuzz", never "ffuf"). '
         "Use location_hints to identify the affected endpoint, parameter, port, or component. "
         "Never invent a location; explicitly state when scanner evidence does not identify it. "
@@ -653,74 +654,152 @@ def _call_and_validate_gemini(
         if free_model not in models_to_try:
             models_to_try.append(free_model)
 
+    key_prefix = (
+        "AQ"
+        if api_key.startswith("AQ.")
+        else ("AIza" if api_key.startswith("AIza") else "OTHER")
+    )
     last_error_message = "Gemini API hizmeti geçici olarak kullanılamıyor."
+    had_auth_error = False
+    had_non_auth_error = False
 
     for model_name in models_to_try:
-        api_url = (
+        base_url = (
             "https://generativelanguage.googleapis.com/v1beta/"
             f"models/{model_name}:generateContent"
         )
-        for attempt in range(2):
-            request = Request(
-                api_url,
-                data=request_body,
-                headers={
+        auth_modes: list[tuple[str, str, dict[str, str]]] = [
+            (
+                "header",
+                base_url,
+                {
                     "Content-Type": "application/json",
                     "Accept": "application/json",
                     "x-goog-api-key": api_key,
                 },
-                method="POST",
+            ),
+        ]
+        if key_prefix == "AQ":
+            auth_modes.extend(
+                [
+                    (
+                        "query",
+                        f"{base_url}?key={api_key}",
+                        {
+                            "Content-Type": "application/json",
+                            "Accept": "application/json",
+                        },
+                    ),
+                    (
+                        "vertex_express",
+                        "https://aiplatform.googleapis.com/v1/publishers/google/"
+                        f"models/{model_name}:generateContent?key={api_key}",
+                        {
+                            "Content-Type": "application/json",
+                            "Accept": "application/json",
+                        },
+                    ),
+                ]
             )
-            try:
-                with urlopen(request, timeout=GEMINI_REQUEST_TIMEOUT_SECONDS) as response:
-                    response_body = response.read(GEMINI_MAX_RESPONSE_BYTES + 1)
-                if len(response_body) > GEMINI_MAX_RESPONSE_BYTES:
-                    last_error_message = "Gemini API yanıtı izin verilen boyut sınırını aştı."
-                    break
-                response_data: object = json.loads(response_body)
-                response_text = _response_text(response_data)
-                return AIAnalysisResult.model_validate_json(response_text)
-            except (ValidationError, ValueError, json.JSONDecodeError, UnicodeDecodeError):
-                last_error_message = f"Gemini ({model_name}) geçerli rapor şeması üretemedi."
-                if attempt == 0:
-                    time.sleep(1.5)
-            except HTTPError as exc:
+
+        move_to_next_model = False
+        for mode_name, api_url, headers in auth_modes:
+            for attempt in range(2):
+                request = Request(
+                    api_url,
+                    data=request_body,
+                    headers=headers,
+                    method="POST",
+                )
                 try:
-                    error_response: object = json.loads(exc.read(4_096))
-                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                    error_response = None
-                error_status = None
-                error_msg = None
-                if isinstance(error_response, dict):
-                    error_detail = error_response.get("error")
-                    if isinstance(error_detail, dict):
-                        if isinstance(error_detail.get("status"), str):
-                            error_status = error_detail["status"]
-                        if isinstance(error_detail.get("message"), str):
-                            error_msg = error_detail["message"][:250]
+                    with urlopen(request, timeout=GEMINI_REQUEST_TIMEOUT_SECONDS) as response:
+                        response_body = response.read(GEMINI_MAX_RESPONSE_BYTES + 1)
+                    if len(response_body) > GEMINI_MAX_RESPONSE_BYTES:
+                        last_error_message = "Gemini API yanıtı izin verilen boyut sınırını aştı."
+                        had_non_auth_error = True
+                        move_to_next_model = True
+                        break
+                    response_data: object = json.loads(response_body)
+                    response_text = _response_text(response_data)
+                    return AIAnalysisResult.model_validate_json(response_text)
+                except (ValidationError, ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                    last_error_message = f"Gemini ({model_name}) geçerli rapor şeması üretemedi."
+                    had_non_auth_error = True
+                    if attempt == 0:
+                        time.sleep(1.5)
+                except HTTPError as exc:
+                    try:
+                        error_response: object = json.loads(exc.read(4_096))
+                    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                        error_response = None
+                    error_status = None
+                    error_msg = None
+                    if isinstance(error_response, dict):
+                        error_detail = error_response.get("error")
+                        if isinstance(error_detail, dict):
+                            if isinstance(error_detail.get("status"), str):
+                                error_status = error_detail["status"]
+                            if isinstance(error_detail.get("message"), str):
+                                error_msg = _safe_text(error_detail["message"], 200)
 
-                if exc.code in {401, 403}:
-                    raise GeminiAnalysisError("Gemini API kimlik doğrulaması başarısız oldu.") from None
-                if exc.code == 404:
-                    last_error_message = f"Gemini modeli bulunamadı ({model_name})."
-                    break
-                if exc.code == 429 or error_status == "RESOURCE_EXHAUSTED":
-                    last_error_message = f"Gemini ücretsiz katman hız/kota sınırına ulaştı ({model_name})."
-                    break  # Ücretsiz katmanda 429 alınca doğrudan diğer ücretsiz modele geç
-                elif exc.code >= 500:
-                    last_error_message = f"Gemini API hizmeti geçici olarak kullanılamıyor (HTTP {exc.code})."
-                else:
-                    detail = f" ({error_msg})" if error_msg else ""
-                    last_error_message = f"Gemini API isteği reddetti (HTTP {exc.code}){detail}."
-                    break
+                    if exc.code in {401, 403}:
+                        logger.warning(
+                            "Gemini auth rejected model=%s mode=%s key_type=%s http=%s status=%s detail=%s",
+                            model_name,
+                            mode_name,
+                            key_prefix,
+                            exc.code,
+                            error_status or "unknown",
+                            error_msg or "none",
+                        )
+                        had_auth_error = True
+                        if key_prefix != "AQ":
+                            raise GeminiAnalysisError(
+                                "Gemini API kimlik doğrulaması başarısız oldu."
+                            ) from None
+                        break
+                    if exc.code == 404:
+                        last_error_message = f"Gemini modeli bulunamadı ({model_name})."
+                        had_non_auth_error = True
+                        if key_prefix != "AQ" or mode_name == "vertex_express":
+                            move_to_next_model = True
+                        break
+                    if exc.code == 429 or error_status == "RESOURCE_EXHAUSTED":
+                        last_error_message = (
+                            f"Gemini ücretsiz katman hız/kota sınırına ulaştı ({model_name})."
+                        )
+                        had_non_auth_error = True
+                        move_to_next_model = True
+                        break
+                    if exc.code >= 500:
+                        last_error_message = (
+                            f"Gemini API hizmeti geçici olarak kullanılamıyor (HTTP {exc.code})."
+                        )
+                        had_non_auth_error = True
+                    else:
+                        detail = f" ({error_msg})" if error_msg else ""
+                        last_error_message = (
+                            f"Gemini API isteği reddetti (HTTP {exc.code}){detail}."
+                        )
+                        had_non_auth_error = True
+                        move_to_next_model = True
+                        break
 
-                if attempt == 0:
-                    time.sleep(2.0)
-            except (URLError, TimeoutError, OSError):
-                last_error_message = "Gemini API'ye bağlanılamadı veya zaman aşımına uğradı."
-                if attempt == 0:
-                    time.sleep(2.0)
+                    if attempt == 0:
+                        time.sleep(2.0)
+                except (URLError, TimeoutError, OSError):
+                    last_error_message = (
+                        "Gemini API'ye bağlanılamadı veya zaman aşımına uğradı."
+                    )
+                    had_non_auth_error = True
+                    if attempt == 0:
+                        time.sleep(2.0)
 
+            if move_to_next_model:
+                break
+
+    if had_auth_error and not had_non_auth_error:
+        raise GeminiAnalysisError("Gemini API kimlik doğrulaması başarısız oldu.")
     raise GeminiAnalysisError(last_error_message)
 
 
