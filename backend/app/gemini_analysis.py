@@ -79,6 +79,20 @@ _TOOL_NAME_ALIASES: dict[str, str] = {
     "wapiti": "wapiti",
 }
 
+_OWASP_CANONICAL_LABELS: dict[str, str] = {
+    "A01:2021": "A01:2021 - Broken Access Control",
+    "A02:2021": "A02:2021 - Cryptographic Failures",
+    "A03:2021": "A03:2021 - Injection",
+    "A04:2021": "A04:2021 - Insecure Design",
+    "A05:2021": "A05:2021 - Security Misconfiguration",
+    "A06:2021": "A06:2021 - Vulnerable and Outdated Components",
+    "A07:2021": "A07:2021 - Identification and Authentication Failures",
+    "A08:2021": "A08:2021 - Software and Data Integrity Failures",
+    "A09:2021": "A09:2021 - Security Logging and Monitoring Failures",
+    "A10:2021": "A10:2021 - Server-Side Request Forgery (SSRF)",
+}
+_OWASP_CODE_RE = re.compile(r"\b(A(?:0[1-9]|10):2021)\b", re.IGNORECASE)
+
 # Yalnızca aynı kök sorunun birden fazla motordan mükerrer sayılmasını önler ve standart Türkçe başlık verir
 CANONICAL_FINDING_PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("unsafe-inline", "header:csp-weak", "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı"),
@@ -97,18 +111,29 @@ CANONICAL_FINDING_PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("server leaks version", "header:server-version", "Sunucu Sürüm Bilgisi İfşası (Server Başlığı)"),
     ("x-powered-by", "header:x-powered-by", "Teknoloji/Sürüm Bilgisi İfşası (X-Powered-By)"),
     ("detect ssl certificate issuer", "info:ssl-issuer", "SSL Sertifika Sağlayıcı Bilgisi"),
+    ("ssl sertifika sağlayıcı", "info:ssl-issuer", "SSL Sertifika Sağlayıcı Bilgisi"),
     ("ssl dns names", "info:ssl-san", "SSL Sertifikası Alternatif Alan Adları (SAN)"),
+    ("alternatif alan adları", "info:ssl-san", "SSL Sertifikası Alternatif Alan Adları (SAN)"),
     ("tls version - detect", "info:tls-version", "TLS Protokol Sürümü Tespiti"),
+    ("tls protokol sürümü", "info:tls-version", "TLS Protokol Sürümü Tespiti"),
     ("waf detection", "info:waf-detect", "Web Uygulama Güvenlik Duvarı (WAF) Tespiti"),
+    ("web uygulama güvenlik duvarı", "info:waf-detect", "Web Uygulama Güvenlik Duvarı (WAF) Tespiti"),
     ("wappalyzer technology detection", "info:tech-detect", "Web Teknolojisi Tespiti"),
+    ("web teknolojisi tespiti", "info:tech-detect", "Web Teknolojisi Tespiti"),
     ("modern web application", "info:modern-web", "Modern Web Uygulaması (SPA) Tespiti"),
+    ("modern web uygulaması", "info:modern-web", "Modern Web Uygulaması (SPA) Tespiti"),
     ("re-examine cache-control directives", "info:cache-control", "Cache-Control Başlığı İncelemesi"),
+    ("cache-control başlığı", "info:cache-control", "Cache-Control Başlığı İncelemesi"),
     ("http missing security headers", "info:missing-headers", "Eksik HTTP Güvenlik Başlıkları Özeti"),
+    ("eksik http güvenlik başlıkları", "info:missing-headers", "Eksik HTTP Güvenlik Başlıkları Özeti"),
 )
 
 _SOFT_404_FALSE_POSITIVE_PATTERNS: tuple[str, ...] = (
     ".bash_history",
+    ".sh_history",
     "shell history was retrieved",
+    "jamonadmin.jsp",
+    "jamon application monitor",
 )
 
 _TOOL_NAME_MASK_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -281,6 +306,15 @@ class GeminiAnalysisError(RuntimeError):
     pass
 
 
+def _fold_tr(value: str) -> str:
+    return (
+        value.replace("İ", "i")
+        .replace("I", "ı")
+        .lower()
+        .replace("\u0307", "")
+    )
+
+
 def _mask_tool_names(value: str) -> str:
     text = value
     for pattern, replacement in _TOOL_NAME_MASK_PATTERNS:
@@ -288,15 +322,30 @@ def _mask_tool_names(value: str) -> str:
     return text
 
 
+def _normalize_owasp_category(raw_category: str, severity: str) -> str:
+    cleaned = (raw_category or "").strip()
+    if severity == "info" and (not cleaned or cleaned.upper().startswith("N/A")):
+        return "N/A"
+    match = _OWASP_CODE_RE.search(cleaned)
+    if match:
+        code = match.group(1).upper()
+        return _OWASP_CANONICAL_LABELS.get(code, cleaned)
+    if not cleaned or cleaned.upper().startswith("N/A"):
+        return "N/A"
+    return cleaned
+
+
 def _is_known_false_positive(finding: EngineFinding) -> bool:
-    blob = " ".join(
-        [
-            finding.title or "",
-            finding.description or "",
-            finding.url or "",
-        ]
-    ).lower()
-    return any(needle in blob for needle in _SOFT_404_FALSE_POSITIVE_PATTERNS)
+    blob = _fold_tr(
+        " ".join(
+            [
+                finding.title or "",
+                finding.description or "",
+                finding.url or "",
+            ]
+        )
+    )
+    return any(_fold_tr(needle) in blob for needle in _SOFT_404_FALSE_POSITIVE_PATTERNS)
 
 
 def canonical_finding_key(
@@ -305,20 +354,22 @@ def canonical_finding_key(
     evidence: Mapping[str, object] | None = None,
 ) -> tuple[str, str | None]:
     ev = evidence or {}
-    blob = " ".join(
-        [
-            title or "",
-            description or "",
-            str(ev.get("matcher_name") or ""),
-            str(ev.get("header") or ""),
-            str(ev.get("header_name") or ""),
-            str(ev.get("template_id") or ""),
-        ]
-    ).lower()
+    blob = _fold_tr(
+        " ".join(
+            [
+                title or "",
+                description or "",
+                str(ev.get("matcher_name") or ""),
+                str(ev.get("header") or ""),
+                str(ev.get("header_name") or ""),
+                str(ev.get("template_id") or ""),
+            ]
+        )
+    )
     for needle, key, tr_title in CANONICAL_FINDING_PATTERNS:
-        if needle in blob:
+        if _fold_tr(needle) in blob or _fold_tr(tr_title) in blob:
             return key, tr_title
-    normalized = re.sub(r"\s+", " ", (title or "").strip().lower())
+    normalized = re.sub(r"\s+", " ", _fold_tr((title or "").strip()))
     return f"raw:{normalized}", None
 
 
@@ -599,7 +650,7 @@ def _prompt(summary_json: str, target_url: str | None = None) -> str:
         "Keep descriptions concise (2–3 sentences) so the JSON response never truncates. "
         "TURKISH TECHNICAL TRANSLATION RULE: Translate 100% of titles, descriptions, threat_scenario, impact, "
         "business_continuity_impact, risk_rationale, short_term_actions, long_term_actions, finding_locations_summary, "
-        "and executive_summary into clear, professional technical TURKISH. "
+        "and executive_summary into clear, professional technical TURKISH — NEVER leave any English sentence in descriptions or threat_scenario. "
         "DO NOT translate or distort standard cybersecurity/web terms, header names, protocols, or directives — "
         "keep terms such as CSP, unsafe-inline, XSS, SQLi, HSTS, TLS, SSL, WAF, SAN, CORS, COEP, COOP, CORP, "
         "Cache-Control, Set-Cookie, HttpOnly, SameSite, SRI, CVE, SPA, HTTP 200/301/404, and OWASP intact inside natural Turkish sentences. "
@@ -614,7 +665,9 @@ def _prompt(summary_json: str, target_url: str | None = None) -> str:
         "Choose risk_treatment from Azaltma, Kabul, Kaçınma, or Paylaşma. "
         "Use detected_stack from INPUT_JSON to write concise, directly applicable, copyable remediation_code "
         "matching the target's actual server/framework/language (e.g. Caddyfile, Nginx, Apache, FastAPI, PHP, React, WordPress). "
-        "Assign the most relevant OWASP Top 10 (2021) category (use N/A for purely informational items). "
+        "Assign the most relevant OWASP Top 10 (2021) category using its exact standard English code and name "
+        '(for example "A05:2021 - Security Misconfiguration" or "A01:2021 - Broken Access Control"; '
+        'never translate OWASP category names, and use "N/A" for purely informational items). '
         "Return strictly valid JSON matching the schema.\n\n"
         f"INPUT_JSON:\n{summary_json}"
     )
@@ -915,6 +968,11 @@ def analyze_engine_results(
             item_dict["title"] = tr_title
         if key in raw_severity_by_key:
             item_dict["severity"] = raw_severity_by_key[key]
+
+        item_dict["owasp_category"] = _normalize_owasp_category(
+            str(item_dict.get("owasp_category", "")),
+            str(item_dict.get("severity", "info")),
+        )
 
         for field_name in (
             "title",
