@@ -1,7 +1,7 @@
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import logging
 import subprocess
-from collections.abc import Callable
 from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
@@ -11,6 +11,7 @@ from app.database import SessionLocal
 from app.engines.active_web_engine import run_active_web_engine
 from app.engines.base import EngineResult
 from app.engines.cmseek_engine import run_cmseek_engine
+from app.engines.cve_engine import run_live_cve_engine
 from app.engines.fuzz_engine import run_fuzz_engine
 from app.engines.nikto_engine import run_nikto_engine
 from app.engines.nmap_engine import run_nmap_engine
@@ -52,6 +53,8 @@ _ENGINE_STAGES: tuple[tuple[str, str, int, str, Callable[[str], EngineResult]], 
     ("sslyze", "SSLyze", 60, "TLS/SSL sertifikası ve şifreleme protokolleri analiz ediliyor.", run_ssl_engine),
     ("nmap", "Nmap", 55, "Açık portlar, servis sürümleri ve eski protokoller (-T4) taranıyor.", run_nmap_engine),
 )
+
+NVD_CVE_TIMEOUT_SECONDS = 50
 
 
 def _is_scan_cancelled(session: Session, scan: Scan) -> bool:
@@ -170,7 +173,7 @@ def prepare_scan(
         recipient = scan.notify_email
         scan.status = "running"
         scan.progress = 5
-        scan.message = "Tarama işi arka plan worker'ı tarafından alındı; 11 motorlu tam denetim başlatılıyor."
+        scan.message = "Tarama işi arka plan worker'ı tarafından alındı; 11 motorlu tam denetim ve canlı CVE analizi başlatılıyor."
         scan.updated_at = utc_now()
         session.commit()
 
@@ -184,7 +187,7 @@ def prepare_scan(
             if scan.domain.hostname != target_hostname:
                 raise TargetPolicyError("Tarama hedefi doğrulanmış alan adı ile eşleşmiyor.")
             if settings.domain_verification_required and not is_lab_target and scan.domain.verified_at is None:
-                raise TargetPolicyError("Alan adı sahipliği DNS TXT kaydı ile doğrulanmamış.")
+                raise TargetPolicyError("Alan adı sahipliği doğrulanmamış.")
 
             if _is_scan_cancelled(session, scan):
                 return
@@ -203,7 +206,7 @@ def prepare_scan(
                     logger.info("Scan %s cancelled before stage %s; stopping.", scan_id, engine_key)
                     return
 
-                stage_progress = 20 + int((idx / total_stages) * 72)
+                stage_progress = 20 + int((idx / total_stages) * 70)
                 scan.progress = stage_progress
                 scan.message = f"Aşama {idx + 1}/{total_stages} — {label}: {desc}"
                 scan.updated_at = utc_now()
@@ -222,7 +225,7 @@ def prepare_scan(
                     logger.info("Scan %s cancelled during stage %s; stopping.", scan_id, engine_key)
                     return
 
-                next_progress = 20 + int(((idx + 1) / total_stages) * 72)
+                next_progress = 20 + int(((idx + 1) / total_stages) * 70)
                 if engine_result.status in {"failed", "timed_out"}:
                     scan.progress = next_progress
                     scan.message = (
@@ -235,9 +238,28 @@ def prepare_scan(
             if _is_scan_cancelled(session, scan):
                 return
 
+            # Canlı NIST NVD CVE Eşleştirme Aşaması
+            scan.progress = 93
+            scan.message = "Canlı CVE İstihbaratı — Tespit edilen sürümler NIST NVD API v2.0 ile eşleştiriliyor."
+            scan.updated_at = utc_now()
+            session.commit()
+
+            snapshot_results = list(engine_results)
+            cve_result = _execute_stage_safely(
+                "nvd_cve",
+                "NIST NVD CVE",
+                NVD_CVE_TIMEOUT_SECONDS,
+                lambda url: run_live_cve_engine(url, snapshot_results),
+                allowed_target,
+            )
+            engine_results.append(cve_result)
+
+            if _is_scan_cancelled(session, scan):
+                return
+
             scan.progress = 96
             scan.message = (
-                f"Son Aşama — {settings.llm_provider.title()}, bulguları yanlış alarmlardan arındırıp kod çözümlü rapor hazırlıyor."
+                f"Son Aşama — {settings.llm_provider.title()}, bulguları yanlış alarmlardan arındırıp kod çözümlü Türkçe rapor hazırlıyor."
             )
             scan.updated_at = utc_now()
             session.commit()
@@ -275,7 +297,7 @@ def prepare_scan(
                 for eng in serialized_engines
                 if isinstance(eng, dict) and eng.get("tool_name")
             }
-            report["selected_engines"] = [s[0] for s in active_stages]
+            report["selected_engines"] = [s[0] for s in active_stages] + ["nvd_cve"]
             report["scan_id"] = scan.id
             report["target_url"] = allowed_target
             report["scan_mode"] = "lab" if is_lab_target else "public"
