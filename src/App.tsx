@@ -311,6 +311,28 @@ function getIsoLevelDistribution(report: ScanReport): Record<IsoRiskLevel, numbe
   return counts;
 }
 
+function getInfoLevelDistribution(report: ScanReport): Record<IsoRiskLevel, number> {
+  const counts: Record<IsoRiskLevel, number> = {
+    "Çok Yüksek": 0,
+    Yüksek: 0,
+    Orta: 0,
+    Düşük: 0,
+    "Çok Düşük": 0,
+  };
+  const fromSummary = report.iso_matrix_summary?.info_matrix_counts;
+  if (fromSummary) {
+    for (const lvl of ISO_RISK_LEVELS) {
+      counts[lvl] = Number(fromSummary[lvl] ?? 0);
+    }
+    return counts;
+  }
+  for (const f of report.findings) {
+    if (!isInfoFinding(f)) continue;
+    counts[resolveIsoLevel(f)] += 1;
+  }
+  return counts;
+}
+
 function getOwaspDistribution(report: ScanReport): [string, number][] {
   const source =
     report.owasp_distribution && Object.keys(report.owasp_distribution).length > 0
@@ -414,9 +436,10 @@ function formatReportText(report: ScanReport): string {
   const findingsText = report.findings.length
     ? report.findings
         .map((f, i) => {
+          const lvl = resolveIsoLevel(f);
           const tag = isInfoFinding(f)
-            ? `Bilgi · ${f.info_exposure_scale_5 ?? 1}/5`
-            : `ISO 27005: ${resolveIsoLevel(f)} (${f.iso_risk_score_25 ?? "-"}/25)`;
+            ? `Bilgi · 2. ISO ${f.iso_risk_score_25 ?? "-"}/25 (${lvl})`
+            : `ISO 27005: ${lvl} (${f.iso_risk_score_25 ?? "-"}/25)`;
           return (
             `${i + 1}. ${f.title} [${tag}]\n` +
             `   Mevcut Risk (ISO 5x5): O${f.iso_likelihood_5 ?? "-"}xE${f.iso_consequence_5 ?? "-"} = ${f.iso_risk_score_25 ?? "-"}/25 (${f.iso_matrix_level ?? "-"}) -> Artık Risk: ${f.residual_risk_score_25 ?? "-"}/25 (${f.residual_matrix_level ?? "-"})\n` +
@@ -439,7 +462,7 @@ function formatReportText(report: ScanReport): string {
     `Mevcut Risk (ISO/IEC 27005:2022 5x5): ${report.iso_risk_score_25 ?? 0}/25 (${report.iso_matrix_level ?? "Çok Düşük"}) — ${report.iso_acceptance_decision ?? "Kabul Edilebilir"}`,
     `Kontrol Sonrası Artık Risk: ${report.residual_iso_risk_score_25 ?? 0}/25 (${report.residual_iso_matrix_level ?? "Çok Düşük"})`,
     `ISO 27005 Dağılımı: Çok Yüksek ${isoDist["Çok Yüksek"]} | Yüksek ${isoDist.Yüksek} | Orta ${isoDist.Orta} | Düşük ${isoDist.Düşük} | Çok Düşük ${isoDist["Çok Düşük"]}`,
-    `Bilgi & Maruziyet Ölçeği (Ayrı 1–5): ${report.info_exposure_scale_5 ?? 0}/5 (${report.info_exposure_level ?? "Düşük"} Maruziyet · ${infoCount} kayıt)`,
+    `Bilgi & Maruziyet (2. ISO 0–25 Ölçeği): ${report.info_iso_risk_score_25 ?? 0}/25 (${report.info_iso_matrix_level ?? "Çok Düşük"} · ${infoCount} kayıt)`,
     "",
     "YÖNETİCİ ÖZETİ",
     report.executive_summary ?? "Özet mevcut değil.",
@@ -1213,6 +1236,7 @@ export default function App() {
 
   /* ================== ANA PLATFORM ================== */
   const isoDist = report ? getIsoLevelDistribution(report) : null;
+  const infoDist = report ? getInfoLevelDistribution(report) : null;
   const owaspEntries = report ? getOwaspDistribution(report) : [];
   const maxOwasp = Math.max(1, ...owaspEntries.map(([, v]) => v));
   const activeMatrixGrid = report ? getMatrixGrid(report, matrixMode) : [];
@@ -1244,35 +1268,37 @@ export default function App() {
       ? (report?.residual_iso_acceptance_color ?? "green")
       : (report?.iso_acceptance_color ?? "green");
   const displayAccStyle = ACCEPTANCE_STYLES[displayAccColor] ?? ACCEPTANCE_STYLES.green;
-  const infoScale5 = report?.info_exposure_scale_5 ?? 0;
 
-  function renderFindingCard(finding: AIAnalysisFinding, key: string, isInfoView: boolean) {
+  const infoRisk25 = report?.info_iso_risk_score_25 ?? 0;
+  const infoMaxL = report?.info_iso_max_likelihood_5 ?? 0;
+  const infoMaxC = report?.info_iso_max_consequence_5 ?? 0;
+  const infoMatrixLevel = report?.info_iso_matrix_level ?? "Çok Düşük";
+
+  function renderFindingCard(
+    finding: AIAnalysisFinding,
+    key: string,
+    isInfoView: boolean,
+    rankIndex: number,
+  ) {
     const isOpen = Boolean(openFindings[key]);
     const isoLevel = resolveIsoLevel(finding);
     const levelStyle = ISO_LEVEL_DARK_STYLES[isoLevel];
     const accColor = finding.iso_acceptance_color ?? (isInfoView ? "green" : "amber");
     const accStyle = ACCEPTANCE_STYLES[accColor] ?? ACCEPTANCE_STYLES.amber;
     const controls = [...(finding.iso_controls ?? []), ...(finding.sector_controls ?? [])];
-    const l5 = finding.iso_likelihood_5 ?? 2;
-    const c5 = finding.iso_consequence_5 ?? 2;
+    const l5 = finding.iso_likelihood_5 ?? 1;
+    const c5 = finding.iso_consequence_5 ?? 1;
     const r25 = finding.iso_risk_score_25 ?? l5 * c5;
     const resL = finding.residual_likelihood_5 ?? 1;
     const resC = finding.residual_consequence_5 ?? Math.max(1, c5 - 1);
     const res25 = finding.residual_risk_score_25 ?? resL * resC;
-    const s5 = finding.info_exposure_scale_5 ?? finding.info_penalty ?? 1;
 
     const borderAccent = isInfoView ? "#38bdf8" : levelStyle.bar;
-    const pillStyle = isInfoView
-      ? {
-          background: "rgba(56, 189, 248, 0.16)",
-          border: "1px solid rgba(56, 189, 248, 0.45)",
-          color: "#7dd3fc",
-        }
-      : {
-          background: levelStyle.bg,
-          border: `1px solid ${levelStyle.border}`,
-          color: levelStyle.color,
-        };
+    const pillStyle = {
+      background: levelStyle.bg,
+      border: `1px solid ${levelStyle.border}`,
+      color: levelStyle.color,
+    };
 
     return (
       <article
@@ -1293,18 +1319,20 @@ export default function App() {
                 whiteSpace: "nowrap",
               }}
             >
-              {isInfoView ? `Bilgi · ${s5}/5` : isoLevel}
+              {isInfoView ? `${r25}/25 · ${isoLevel}` : isoLevel}
             </span>
             <div>
-              <h4>{finding.title}</h4>
+              <h4>
+                #{rankIndex + 1} {finding.title}
+              </h4>
               <div className="finding-tags">
                 <span>{finding.owasp_category}</span>
                 <span>·</span>
                 <span>{finding.location}</span>
                 <span>·</span>
                 {isInfoView ? (
-                  <span style={{ color: "#38bdf8", fontWeight: 700 }}>
-                    Maruziyet: {s5}/5 ({finding.info_exposure_tier ?? "Düşük"})
+                  <span style={{ color: levelStyle.color, fontWeight: 700 }}>
+                    ISO (0–25): {r25}/25 (O{l5}×E{c5} · {isoLevel})
                   </span>
                 ) : (
                   <span style={{ color: accStyle.color, fontWeight: 700 }}>
@@ -1415,10 +1443,13 @@ export default function App() {
               ) : (
                 <>
                   <span>
-                    Maruziyet Ölçeği: <b>{s5}/5</b>
+                    Olasılık: <b>{finding.iso_likelihood_label ?? `O${l5}`}</b>
                   </span>
                   <span>
-                    Sınıf: <b>{finding.info_exposure_tier ?? "Düşük Maruziyet"}</b>
+                    Sonuç / Etki: <b>{finding.iso_consequence_label ?? `E${c5}`}</b>
+                  </span>
+                  <span>
+                    ISO Puanı (0–25): <b>{r25}/25 ({isoLevel})</b>
                   </span>
                   <span>
                     İşleme: <b>{finding.risk_treatment}</b>
@@ -1647,11 +1678,11 @@ export default function App() {
 
             <article className="spot-card">
               <div className="spot-content">
-                <span className="kicker">02 · AYRI 1–5 BİLGİ MARUZİYETİ</span>
+                <span className="kicker">02 · AYRI 2. ISO 0–25 BİLGİ SIRALAMASI</span>
                 <h3>Zafiyet ve Bilgi Ayrımı</h3>
                 <p>
-                  Bilgilendirme kayıtları ana 5×5 zafiyet matrisine karıştırılmadan kendi 1–5
-                  maruziyet ölçeğinde ayrı değerlendirilir.
+                  Bilgilendirme kayıtları ana 5×5 zafiyet matrisine karıştırılmadan kendi 0–25 ISO
+                  ölçeğinde (Olasılık × Sonuç/Etki) ayrı puanlanıp sıralanır.
                 </p>
               </div>
             </article>
@@ -1877,7 +1908,7 @@ export default function App() {
         )}
 
         {/* ================== 2 SÜTUNLU WEB PANELİ ================== */}
-        {report && isoDist && (
+        {report && isoDist && infoDist && (
           <section aria-live="polite" style={{ width: "100%" }}>
             {error && (
               <p className="alert-line" role="alert" style={{ marginBottom: 12 }}>
@@ -1886,7 +1917,7 @@ export default function App() {
             )}
 
             <div className="bersez-dashboard-grid">
-              {/* ============ SOL SÜTUN: İNDİRME + 5×5 ISO MATRİS + 1–5 BİLGİ + ISO GRAFİKLERİ ============ */}
+              {/* ============ SOL SÜTUN: İNDİRME + 5×5 ISO MATRİS + 2. ISO 0–25 BİLGİ + ISO GRAFİKLERİ ============ */}
               <aside className="bersez-left-rail">
                 {/* 1. Hedef & Bağlam + PDF/TXT/ZIP İndirme */}
                 <div className="bersez-rail-card">
@@ -2172,7 +2203,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 3. Ayrı Bilgi & Maruziyet Ölçeği (1–5) */}
+                {/* 3. Ayrı Bilgi & Maruziyet (2. ISO 0–25 Puanlama, matris görseli olmadan) */}
                 <div className="bersez-rail-card">
                   <div
                     style={{
@@ -2181,58 +2212,49 @@ export default function App() {
                       alignItems: "baseline",
                     }}
                   >
-                    <span className="kicker">BİLGİ &amp; MARUZİYET (AYRI)</span>
-                    <strong style={{ fontSize: 15, color: "#38bdf8" }}>{infoScale5} / 5</strong>
+                    <span className="kicker">BİLGİ &amp; MARUZİYET (0–25)</span>
+                    <strong style={{ fontSize: 15, color: "#38bdf8" }}>{infoRisk25} / 25</strong>
                   </div>
                   <div style={{ fontSize: 12, color: "#e2e8f0", fontWeight: 600, marginTop: 3 }}>
-                    {report.info_exposure_level ?? "Düşük"} Maruziyet ({infoFindings.length} kayıt)
+                    {infoMatrixLevel}
+                    {infoMaxL > 0 ? ` (O${infoMaxL}×E${infoMaxC})` : ""} · {infoFindings.length} kayıt
                   </div>
-                  <div style={{ display: "flex", gap: 4, margin: "8px 0" }}>
-                    {[1, 2, 3, 4, 5].map((step) => {
-                      const barColors = ["#10b981", "#22c55e", "#f59e0b", "#f97316", "#f43f5e"];
-                      return (
-                        <span
-                          key={step}
-                          style={{
-                            flex: 1,
-                            height: 7,
-                            borderRadius: 4,
-                            background:
-                              step <= infoScale5 ? barColors[step - 1] : "rgba(255,255,255,0.1)",
-                          }}
-                        />
-                      );
-                    })}
-                  </div>
-                  {report.iso_matrix_summary?.info_tier_counts && (
+                  <div
+                    style={{
+                      height: 7,
+                      borderRadius: 4,
+                      background: "rgba(255,255,255,0.1)",
+                      overflow: "hidden",
+                      margin: "8px 0",
+                    }}
+                  >
                     <div
                       style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: 10.5,
-                        color: "#94a3b8",
+                        width: `${Math.min(100, Math.round((infoRisk25 / 25) * 100))}%`,
+                        height: "100%",
+                        background: "#38bdf8",
                       }}
-                    >
-                      <span>
-                        Yüksek:{" "}
-                        <b style={{ color: "#fda4af" }}>
-                          {report.iso_matrix_summary.info_tier_counts["Yüksek Maruziyet"] ?? 0}
-                        </b>
-                      </span>
-                      <span>
-                        Orta:{" "}
-                        <b style={{ color: "#fcd34d" }}>
-                          {report.iso_matrix_summary.info_tier_counts["Orta Maruziyet"] ?? 0}
-                        </b>
-                      </span>
-                      <span>
-                        Düşük:{" "}
-                        <b style={{ color: "#6ee7b7" }}>
-                          {report.iso_matrix_summary.info_tier_counts["Düşük Maruziyet"] ?? 0}
-                        </b>
-                      </span>
-                    </div>
-                  )}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: 8,
+                      fontSize: 10.5,
+                      color: "#94a3b8",
+                    }}
+                  >
+                    {ISO_RISK_LEVELS.map((lvl) => {
+                      const cnt = infoDist[lvl] ?? 0;
+                      return cnt > 0 ? (
+                        <span key={`info-cnt-${lvl}`}>
+                          {lvl}:{" "}
+                          <b style={{ color: ISO_LEVEL_DARK_STYLES[lvl].color }}>{cnt}</b>
+                        </span>
+                      ) : null;
+                    })}
+                  </div>
                 </div>
 
                 {/* 4. Saf ISO/IEC 27005 Risk Düzeyi & OWASP Dağılımı */}
@@ -2431,6 +2453,7 @@ export default function App() {
                             finding,
                             `${report.scan_id}-${finding.source_tool}-${index}`,
                             false,
+                            index,
                           ),
                         )
                       ) : (
@@ -2442,16 +2465,18 @@ export default function App() {
                   </section>
                 )}
 
-                {/* SEKME 2: BİLGİ & MARUZİYET (AYRI 1–5 ÖLÇEĞİ) */}
+                {/* SEKME 2: BİLGİ & MARUZİYET (2. ISO 0–25 SIRALAMA) */}
                 {activeTab === "info" && (
                   <section className="tab-pane" style={{ marginTop: 0 }}>
                     <div className="summary-glass" style={{ marginBottom: 14 }}>
-                      <span className="kicker">AYRIŞTIRILMIŞ BİLGİ &amp; MARUZİYET (1–5)</span>
+                      <span className="kicker">AYRIŞTIRILMIŞ BİLGİ &amp; MARUZİYET (2. ISO 0–25 SIRALAMA)</span>
                       <p>
-                        Bilgilendirme kayıtları ana 5×5 risk matrisinden ayrılmıştır. En yüksek
-                        maruziyet düzeyi:{" "}
+                        Bilgilendirme kayıtları ana zafiyet matrisinden ayrı olarak kendi 0–25 ISO
+                        ölçeğinde (Olasılık × Sonuç/Etki) puanlanıp yüksekten düşüğe sıralanmıştır.
+                        En yüksek bilgi puanı:{" "}
                         <strong>
-                          {infoScale5}/5 ({report.info_exposure_level ?? "Düşük"} Maruziyet)
+                          {infoRisk25}/25 ({infoMatrixLevel}
+                          {infoMaxL > 0 ? ` · O${infoMaxL}×E${infoMaxC}` : ""})
                         </strong>
                         .
                       </p>
@@ -2464,6 +2489,7 @@ export default function App() {
                             finding,
                             `${report.scan_id}-info-${finding.source_tool}-${index}`,
                             true,
+                            index,
                           ),
                         )
                       ) : (

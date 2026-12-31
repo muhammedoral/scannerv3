@@ -323,6 +323,12 @@ class AIAnalysisResult(BaseModel):
     residual_iso_acceptance_decision: str = "Kabul Edilebilir"
 
     info_exposure_score: int | None = None
+    info_iso_risk_score_25: int = Field(default=0, ge=0, le=25)
+    info_iso_max_likelihood_5: int = Field(default=0, ge=0, le=5)
+    info_iso_max_consequence_5: int = Field(default=0, ge=0, le=5)
+    info_iso_matrix_level: IsoRiskLevel = "Çok Düşük"
+    info_iso_acceptance_color: Literal["green", "amber", "red"] = "green"
+    info_iso_acceptance_decision: str = "Kabul Edilebilir"
     info_exposure_scale_5: int = Field(default=0, ge=0, le=5)
     info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] = "Düşük"
     actionable_findings_count: int = 0
@@ -399,6 +405,12 @@ class ScanReportResponse(BaseModel):
     residual_iso_acceptance_decision: str = "Kabul Edilebilir"
     iso_27005_risk_level: str | None = None
     info_exposure_score: int | None = None
+    info_iso_risk_score_25: int = Field(default=0, ge=0, le=25)
+    info_iso_max_likelihood_5: int = Field(default=0, ge=0, le=5)
+    info_iso_max_consequence_5: int = Field(default=0, ge=0, le=5)
+    info_iso_matrix_level: IsoRiskLevel = "Çok Düşük"
+    info_iso_acceptance_color: Literal["green", "amber", "red"] = "green"
+    info_iso_acceptance_decision: str = "Kabul Edilebilir"
     info_exposure_scale_5: int = Field(default=0, ge=0, le=5)
     info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] | None = None
     actionable_findings_count: int = 0

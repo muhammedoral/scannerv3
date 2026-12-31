@@ -110,6 +110,12 @@ export type PdfReportData = {
   residual_iso_acceptance_color?: "green" | "amber" | "red";
   residual_iso_acceptance_decision?: string;
   iso_27005_risk_level?: string | null;
+  info_iso_risk_score_25?: number;
+  info_iso_max_likelihood_5?: number;
+  info_iso_max_consequence_5?: number;
+  info_iso_matrix_level?: IsoRiskLevel | string;
+  info_iso_acceptance_color?: "green" | "amber" | "red";
+  info_iso_acceptance_decision?: string;
   info_exposure_scale_5?: number;
   info_exposure_level?: string | null;
   actionable_findings_count?: number;
@@ -124,6 +130,8 @@ export type PdfReportData = {
     residual_matrix_grid?: number[][];
     matrix_counts?: Record<string, number>;
     acceptance_counts?: Record<string, number>;
+    info_matrix_grid?: number[][];
+    info_matrix_counts?: Record<string, number>;
     info_tier_counts?: Record<string, number>;
   };
   executive_summary: string | null;
@@ -316,20 +324,6 @@ function buildIsoMatrixTableHtml(grid: number[][]): string {
   `;
 }
 
-function buildInfoScaleBarHtml(scale: number): string {
-  const colors = ["#10b981", "#22c55e", "#f59e0b", "#f97316", "#dc2626"];
-  return `
-    <div style="display:flex;gap:4px;margin-top:5px;">
-      ${[1, 2, 3, 4, 5]
-        .map(
-          (step) =>
-            `<div style="flex:1;height:7px;border-radius:3px;background:${step <= scale ? colors[step - 1] : "#e2e8f0"};"></div>`,
-        )
-        .join("")}
-    </div>
-  `;
-}
-
 function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
   const isoLevel = resolveIsoLevel(f);
   const lm = ISO_LEVEL_META[isoLevel];
@@ -461,8 +455,11 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
   const resColor = report.residual_iso_acceptance_color ?? "green";
   const resAcc = ACCEPTANCE_META[resColor] ?? ACCEPTANCE_META.green;
 
-  const infoScale5 = report.info_exposure_scale_5 ?? 0;
-  const infoLevel = report.info_exposure_level ?? "Düşük";
+  const infoRisk25 = report.info_iso_risk_score_25 ?? 0;
+  const infoMaxL = report.info_iso_max_likelihood_5 ?? 0;
+  const infoMaxC = report.info_iso_max_consequence_5 ?? 0;
+  const infoMatrixLevel = report.info_iso_matrix_level ?? "Çok Düşük";
+  const infoPct = Math.min(100, Math.round((infoRisk25 / 25) * 100));
 
   const blocks: HTMLDivElement[] = [];
 
@@ -510,7 +507,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     `),
   );
 
-  // 2. ISO/IEC 27005:2022 5×5 Risk Matrisi + Mevcut / Artık Risk + Ayrı 1–5 Bilgi Ölçeği
+  // 2. ISO/IEC 27005:2022 5×5 Risk Matrisi + Mevcut / Artık Risk + Ayrı 2. ISO 0–25 Bilgi Puanı
   blocks.push(
     createBlock(`
       <div style="display:flex;gap:12px;align-items:stretch;">
@@ -551,13 +548,17 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
 
           <div style="border:1px solid #bae6fd;border-radius:8px;background:#f0f9ff;padding:8px 11px;flex:1;">
             <div style="font-size:8.2px;font-weight:800;letter-spacing:0.7px;color:#0369a1;">
-              BİLGİ &amp; MARUZİYET ÖLÇEĞİ (AYRI 1–5)
+              BİLGİ &amp; MARUZİYET (2. ISO 0–25 ÖLÇEĞİ)
             </div>
             <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:2px;">
-              <span style="font-size:16px;font-weight:800;color:#0f172a;">${infoScale5} / 5</span>
-              <span style="font-size:10.3px;font-weight:700;color:#0369a1;">${esc(infoLevel)} Maruziyet (${infoFindings.length} kayıt)</span>
+              <span style="font-size:16px;font-weight:800;color:#0f172a;">${infoRisk25} / 25</span>
+              <span style="font-size:10.1px;font-weight:700;color:#0369a1;">
+                ${esc(infoMatrixLevel)}${infoMaxL > 0 ? ` (O${infoMaxL}×E${infoMaxC})` : ""} · ${infoFindings.length} kayıt
+              </span>
             </div>
-            ${buildInfoScaleBarHtml(infoScale5)}
+            <div style="height:7px;background:#e2e8f0;border-radius:4px;overflow:hidden;margin-top:5px;">
+              <div style="height:100%;width:${infoPct}%;background:#0284c7;"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -674,12 +675,12 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     });
   }
 
-  // 6. Bölüm 2: Bilgilendirme & Maruziyet Tablosu (1–5)
+  // 6. Bölüm 2: Bilgilendirme & Saldırı Yüzeyi Sıralaması (2. ISO 0–25)
   blocks.push(
     createBlock(`
       <div style="border-bottom:2px solid #0284c7;padding-bottom:4px;margin-top:4px;">
         <div style="font-size:12.5px;font-weight:800;color:#0369a1;">
-          2. Bilgilendirme &amp; Saldırı Yüzeyi Maruziyeti (${infoFindings.length}) — En Yüksek: ${infoScale5}/5 (${esc(infoLevel)})
+          2. Bilgilendirme &amp; Saldırı Yüzeyi Sıralaması (${infoFindings.length}) — En Yüksek: ${infoRisk25}/25 (${esc(infoMatrixLevel)})
         </div>
       </div>
     `),
@@ -696,22 +697,25 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
   } else {
     const infoRows = infoFindings
       .map((f, idx) => {
-        const s5 = f.info_exposure_scale_5 ?? f.info_penalty ?? 1;
-        const badgeBg = s5 >= 4 ? "#fee2e2" : s5 === 3 ? "#fef3c7" : "#dcfce7";
-        const badgeTxt = s5 >= 4 ? "#991b1b" : s5 === 3 ? "#92400e" : "#166534";
+        const l5 = f.iso_likelihood_5 ?? 1;
+        const c5 = f.iso_consequence_5 ?? 1;
+        const score25 = f.iso_risk_score_25 ?? l5 * c5;
+        const lvl = resolveIsoLevel(f);
+        const lm = ISO_LEVEL_META[lvl];
         const controls =
           [...(f.iso_controls ?? []), ...(f.sector_controls ?? [])].join(", ") || "ISO 27002 A.8.9";
         const action = f.short_term_actions?.[0] || f.description;
         return `
           <tr style="background:${idx % 2 === 1 ? "#f8fafc" : "#ffffff"};">
             <td style="padding:5px 6px;border:1px solid #e2e8f0;font-size:9px;font-weight:700;color:#0f172a;vertical-align:top;">
-              ${esc(f.title)}
+              #${idx + 1} ${esc(f.title)}
               <div style="font-size:8.2px;font-weight:400;color:#64748b;margin-top:1px;font-family:ui-monospace,Consolas,monospace;">${esc(f.location)}</div>
             </td>
-            <td style="padding:5px 6px;border:1px solid #e2e8f0;text-align:center;vertical-align:top;width:82px;">
-              <span style="display:inline-block;padding:1.5px 5px;border-radius:4px;background:${badgeBg};color:${badgeTxt};font-size:8.3px;font-weight:800;">
-                ${s5}/5 · ${esc(f.info_exposure_tier ?? "Düşük")}
+            <td style="padding:5px 6px;border:1px solid #e2e8f0;text-align:center;vertical-align:top;width:96px;">
+              <span style="display:inline-block;padding:1.5px 5px;border-radius:4px;background:${lm.bg};color:${lm.text};font-size:8.2px;font-weight:800;">
+                ${score25}/25 · ${esc(lvl)}
               </span>
+              <div style="font-size:7.8px;color:#64748b;margin-top:1px;">O${l5}×E${c5}</div>
             </td>
             <td style="padding:5px 6px;border:1px solid #e2e8f0;font-size:8.4px;color:#0369a1;font-weight:600;vertical-align:top;width:110px;">
               ${esc(controls)}
@@ -729,7 +733,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
           <thead>
             <tr style="background:#0f172a;color:#ffffff;">
               <th style="padding:5px 6px;text-align:left;font-size:8.8px;border:1px solid #0f172a;">Bulgu ve Konum</th>
-              <th style="padding:5px 6px;text-align:center;font-size:8.8px;border:1px solid #0f172a;width:82px;">Maruziyet</th>
+              <th style="padding:5px 6px;text-align:center;font-size:8.8px;border:1px solid #0f172a;width:96px;">ISO Puan (0–25)</th>
               <th style="padding:5px 6px;text-align:left;font-size:8.8px;border:1px solid #0f172a;width:110px;">ISO Kontrolleri</th>
               <th style="padding:5px 6px;text-align:left;font-size:8.8px;border:1px solid #0f172a;">Önerilen Sıkılaştırma</th>
             </tr>
