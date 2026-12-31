@@ -383,7 +383,7 @@ def compute_iso27005_score(
                 }
             )
     _, summary = enrich_and_score_findings(dicts, sector_profile=sector_profile)
-    return int(summary["security_score"]), str(summary["iso_27005_risk_level"])
+    return int(summary["iso_risk_score_25"]), str(summary["iso_27005_risk_level"])
 
 def _api_key() -> str:
     key = os.getenv("GEMINI_API_KEY")

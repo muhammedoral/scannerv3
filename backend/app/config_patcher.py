@@ -11,106 +11,65 @@ ConfigType = Literal["caddyfile", "nginx", "htaccess", "vercel"]
 
 MAX_CONFIG_BYTES = 128 * 1024  # 128 KB güvenlik limiti
 
+# BİLİNÇLİ KAPSAM SINIRI (ISO/IEC 27002:2022 A.8.8, A.8.9, A.8.19, A.8.32):
+# Yalnızca canlı uygulamayı bozmayan, tek satır ekle/çıkar ile uygulanabilen 7 güvenli başlık kuralı.
+# CSP, COEP/COOP/CORP, Cache-Control, TLS şifre takımları ve uygulama kaynak kodu kapsam dışıdır.
 SAFE_PATCH_RULES: dict[str, dict[str, str]] = {
-    "csp-hardening": {
-        "id": "csp-hardening",
-        "title": "Content-Security-Policy (CSP) Sıkılaştırma (unsafe-inline Kaldırma)",
-        "iso_control": "ISO 27002 A.8.9 / A.8.26",
-        "header_name": "Content-Security-Policy",
-        "header_value": (
-            "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "img-src 'self' data: blob:; font-src 'self' data:; "
-            "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-        ),
-        "description": "CSP başlığındaki unsafe-inline direktifini kaldırarak XSS riskini azaltır.",
-    },
-    "hsts-header": {
-        "id": "hsts-header",
-        "title": "Strict-Transport-Security (HSTS) Ekleme",
-        "iso_control": "ISO 27002 A.8.24 / A.8.9",
-        "header_name": "Strict-Transport-Security",
-        "header_value": "max-age=31536000; includeSubDomains",
-        "description": "Tarayıcıları her zaman şifreli HTTPS bağlantısı kullanmaya zorlar.",
-    },
-    "xcto-header": {
-        "id": "xcto-header",
-        "title": "X-Content-Type-Options: nosniff Ekleme",
-        "iso_control": "ISO 27002 A.8.9",
-        "header_name": "X-Content-Type-Options",
-        "header_value": "nosniff",
-        "description": "MIME türü tahmin (content sniffing) saldırılarını önler.",
-    },
-    "xfo-header": {
-        "id": "xfo-header",
-        "title": "X-Frame-Options: DENY Ekleme",
-        "iso_control": "ISO 27002 A.8.9 / A.8.26",
-        "header_name": "X-Frame-Options",
-        "header_value": "DENY",
-        "description": "Sayfanın başka sitelerde iframe içine alınmasını (Clickjacking) engeller.",
-    },
-    "referrer-policy": {
-        "id": "referrer-policy",
-        "title": "Referrer-Policy Ekleme",
-        "iso_control": "ISO 27002 A.8.9 / A.8.12",
-        "header_name": "Referrer-Policy",
-        "header_value": "strict-origin-when-cross-origin",
-        "description": "Dış bağlantılara giden hassas URL/yol bilgisini sınırlar.",
-    },
-    "permissions-policy": {
-        "id": "permissions-policy",
-        "title": "Permissions-Policy Ekleme",
-        "iso_control": "ISO 27002 A.8.9",
-        "header_name": "Permissions-Policy",
-        "header_value": "geolocation=(), microphone=(), camera=()",
-        "description": "Kamera, mikrofon ve konum gibi tarayıcı API'lerini kısıtlar.",
-    },
-    "coep-header": {
-        "id": "coep-header",
-        "title": "Cross-Origin-Embedder-Policy (COEP) Ekleme",
-        "iso_control": "ISO 27002 A.8.9",
-        "header_name": "Cross-Origin-Embedder-Policy",
-        "header_value": "require-corp",
-        "description": "Çapraz köken kaynak izolasyonu sağlar.",
-    },
-    "coop-header": {
-        "id": "coop-header",
-        "title": "Cross-Origin-Opener-Policy (COOP) Ekleme",
-        "iso_control": "ISO 27002 A.8.9",
-        "header_name": "Cross-Origin-Opener-Policy",
-        "header_value": "same-origin",
-        "description": "Pencere bağlamını çapraz köken saldırılara karşı izole eder.",
-    },
-    "corp-header": {
-        "id": "corp-header",
-        "title": "Cross-Origin-Resource-Policy (CORP) Ekleme",
-        "iso_control": "ISO 27002 A.8.9",
-        "header_name": "Cross-Origin-Resource-Policy",
-        "header_value": "same-origin",
-        "description": "Uygulama kaynaklarının yetkisiz sitelerce yüklenmesini engeller.",
-    },
-    "x-permitted-cdp": {
-        "id": "x-permitted-cdp",
-        "title": "X-Permitted-Cross-Domain-Policies: none Ekleme",
-        "iso_control": "ISO 27002 A.8.9",
-        "header_name": "X-Permitted-Cross-Domain-Policies",
-        "header_value": "none",
-        "description": "Çapraz alan adı politika dosyası erişimini kapatır.",
-    },
     "hide-server-banner": {
         "id": "hide-server-banner",
-        "title": "Sunucu Sürüm / İmza Başlıklarını Gizleme (-Server / -X-Powered-By)",
+        "title": "Sunucu Sürüm / İmza Başlığını Kaldır (-Server / -X-Powered-By)",
         "iso_control": "ISO 27002 A.8.9 / A.8.12",
         "header_name": "Server",
         "header_value": "",
-        "description": "HTTP yanıtlarından sunucu yazılım ve sürüm ifşasını kaldırır.",
+        "description": "Tek satırla sunucu yazılım/sürüm ifşasını gizler; uygulama davranışını etkilemez.",
     },
-    "cache-control-hardening": {
-        "id": "cache-control-hardening",
-        "title": "Cache-Control Sıkılaştırma (no-store)",
+    "xcto-header": {
+        "id": "xcto-header",
+        "title": "X-Content-Type-Options: nosniff Ekle",
+        "iso_control": "ISO 27002 A.8.9",
+        "header_name": "X-Content-Type-Options",
+        "header_value": "nosniff",
+        "description": "Tek satır eklemeyle MIME türü tahmin (content sniffing) saldırılarını önler.",
+    },
+    "xfo-header": {
+        "id": "xfo-header",
+        "title": "X-Frame-Options: DENY Ekle",
+        "iso_control": "ISO 27002 A.8.9 / A.8.26",
+        "header_name": "X-Frame-Options",
+        "header_value": "DENY",
+        "description": "Tek satır eklemeyle sayfanın başka sitelerde iframe içine alınmasını engeller.",
+    },
+    "referrer-policy": {
+        "id": "referrer-policy",
+        "title": "Referrer-Policy Ekle",
         "iso_control": "ISO 27002 A.8.9 / A.8.12",
-        "header_name": "Cache-Control",
-        "header_value": "no-store, max-age=0",
-        "description": "Hassas yanıtların tarayıcı veya vekil sunucularda önbelleğe alınmasını önler.",
+        "header_name": "Referrer-Policy",
+        "header_value": "strict-origin-when-cross-origin",
+        "description": "Tek satır eklemeyle dış bağlantılara giden hassas yol bilgisini sınırlar.",
+    },
+    "permissions-policy": {
+        "id": "permissions-policy",
+        "title": "Permissions-Policy Ekle",
+        "iso_control": "ISO 27002 A.8.9",
+        "header_name": "Permissions-Policy",
+        "header_value": "geolocation=(), microphone=(), camera=()",
+        "description": "Tek satır eklemeyle kullanılmayan tarayıcı donanım izinlerini kısıtlar.",
+    },
+    "hsts-header": {
+        "id": "hsts-header",
+        "title": "Strict-Transport-Security (HSTS) Ekle",
+        "iso_control": "ISO 27002 A.8.24 / A.8.9",
+        "header_name": "Strict-Transport-Security",
+        "header_value": "max-age=31536000; includeSubDomains",
+        "description": "Tek satır eklemeyle tarayıcıları HTTPS üzerinden bağlanmaya zorlar.",
+    },
+    "x-permitted-cdp": {
+        "id": "x-permitted-cdp",
+        "title": "X-Permitted-Cross-Domain-Policies: none Ekle",
+        "iso_control": "ISO 27002 A.8.9",
+        "header_name": "X-Permitted-Cross-Domain-Policies",
+        "header_value": "none",
+        "description": "Tek satır eklemeyle çapraz alan adı politika dosyası erişimini kapatır.",
     },
 }
 
@@ -129,7 +88,7 @@ def detect_config_type(filename: str, explicit_type: str | None = None) -> Confi
         if low in {"caddyfile", "nginx", "htaccess", "vercel"}:
             return low  # type: ignore[return-value]
         raise ConfigPatchError(
-            "Desteklenmeyen yapılandırma türü. Yalnızca Caddyfile, nginx.conf, .htaccess ve vercel.json desteklenir."
+            "Desteklenmeyen dosya türü. Yalnızca Caddyfile, nginx.conf, .htaccess ve vercel.json desteklenir."
         )
 
     name = (filename or "").strip().lower()
@@ -186,7 +145,7 @@ def build_unified_diff(
 
 
 def recommended_rules_from_report(report_results: dict[str, Any]) -> list[dict[str, str]]:
-    """Tarama raporundaki otomatik yamalanabilir bulgulardan uygulanabilir kuralları çıkarır."""
+    """Yalnızca raporda yakalanan ve basit 1-satır kapsamına giren kuralları önerir."""
     seen: list[str] = []
     findings = report_results.get("findings")
     if isinstance(findings, list):
@@ -197,11 +156,9 @@ def recommended_rules_from_report(report_results: dict[str, Any]) -> list[dict[s
             if isinstance(rule_id, str) and rule_id in SAFE_PATCH_RULES and rule_id not in seen:
                 seen.append(rule_id)
 
-    # Pasif başlık taramasında eksik kalan temel başlıkları da öner
     headers = report_results.get("security_headers")
     header_to_rule = {
         "strict-transport-security": "hsts-header",
-        "content-security-policy": "csp-hardening",
         "x-content-type-options": "xcto-header",
         "x-frame-options": "xfo-header",
         "referrer-policy": "referrer-policy",
@@ -220,30 +177,10 @@ def recommended_rules_from_report(report_results: dict[str, Any]) -> list[dict[s
 def _patch_caddyfile(content: str, rule_ids: Sequence[str]) -> tuple[str, list[str]]:
     lines = content.splitlines()
     applied: list[str] = []
-
-    # 1. Mevcut CSP satırında 'unsafe-inline' varsa yerinde sıkılaştır
-    if "csp-hardening" in rule_ids:
-        csp_updated = False
-        new_lines: list[str] = []
-        for line in lines:
-            if re.search(r"content-security-policy", line, re.IGNORECASE):
-                updated_line = re.sub(r"\s*'unsafe-inline'", "", line, flags=re.IGNORECASE)
-                updated_line = re.sub(r"\s*'unsafe-eval'", "", updated_line, flags=re.IGNORECASE)
-                if updated_line != line:
-                    csp_updated = True
-                new_lines.append(updated_line)
-            else:
-                new_lines.append(line)
-        lines = new_lines
-        if csp_updated:
-            applied.append("csp-hardening")
-
-    # 2. Eklenecek / güncellenecek başlık direktiflerini hazırla
     directives: list[tuple[str, str]] = []
     joined_lower = "\n".join(lines).lower()
+
     for rid in rule_ids:
-        if rid in applied:
-            continue
         rule = SAFE_PATCH_RULES[rid]
         if rid == "hide-server-banner":
             if "-server" not in joined_lower:
@@ -262,7 +199,6 @@ def _patch_caddyfile(content: str, rule_ids: Sequence[str]) -> tuple[str, list[s
     if not directives:
         return "\n".join(lines) + ("\n" if content.endswith("\n") else ""), applied
 
-    # Mevcut `header {` bloğu varsa içine ekle
     header_block_idx = None
     header_indent = "\t"
     for idx, line in enumerate(lines):
@@ -276,7 +212,6 @@ def _patch_caddyfile(content: str, rule_ids: Sequence[str]) -> tuple[str, list[s
         insert_lines = [f"{header_indent}{d}" for _, d in directives]
         lines = lines[: header_block_idx + 1] + insert_lines + lines[header_block_idx + 1 :]
     else:
-        # İlk site bloğunun içine `header { ... }` aç; yoksa sona ekle
         site_open_idx = None
         site_indent = "\t"
         for idx, line in enumerate(lines):
@@ -294,7 +229,7 @@ def _patch_caddyfile(content: str, rule_ids: Sequence[str]) -> tuple[str, list[s
         if site_open_idx is not None:
             lines = lines[: site_open_idx + 1] + block + lines[site_open_idx + 1 :]
         else:
-            lines = lines + ["", "# BERSEZ Güvenli Yapılandırma Yaması"] + block
+            lines = lines + ["", "# BERSEZ Basit 1-Satir Guvenlik Yamasi"] + block
 
     for rid, _ in directives:
         if rid not in applied:
@@ -306,28 +241,10 @@ def _patch_caddyfile(content: str, rule_ids: Sequence[str]) -> tuple[str, list[s
 def _patch_nginx(content: str, rule_ids: Sequence[str]) -> tuple[str, list[str]]:
     lines = content.splitlines()
     applied: list[str] = []
-
-    if "csp-hardening" in rule_ids:
-        csp_updated = False
-        new_lines: list[str] = []
-        for line in lines:
-            if re.search(r"content-security-policy", line, re.IGNORECASE):
-                updated_line = re.sub(r"\s*'unsafe-inline'", "", line, flags=re.IGNORECASE)
-                updated_line = re.sub(r"\s*'unsafe-eval'", "", updated_line, flags=re.IGNORECASE)
-                if updated_line != line:
-                    csp_updated = True
-                new_lines.append(updated_line)
-            else:
-                new_lines.append(line)
-        lines = new_lines
-        if csp_updated:
-            applied.append("csp-hardening")
-
     joined_lower = "\n".join(lines).lower()
     directives: list[tuple[str, str]] = []
+
     for rid in rule_ids:
-        if rid in applied:
-            continue
         rule = SAFE_PATCH_RULES[rid]
         if rid == "hide-server-banner":
             if "server_tokens off;" not in joined_lower:
@@ -350,7 +267,7 @@ def _patch_nginx(content: str, rule_ids: Sequence[str]) -> tuple[str, list[str]]
             indent = m.group(1) + "    "
             break
 
-    insert_lines = [f"{indent}# BERSEZ Güvenli Yapılandırma Yaması"] + [
+    insert_lines = [f"{indent}# BERSEZ Basit 1-Satir Guvenlik Yamasi"] + [
         f"{indent}{d}" for _, d in directives
     ]
     if server_idx is not None:
@@ -368,27 +285,10 @@ def _patch_nginx(content: str, rule_ids: Sequence[str]) -> tuple[str, list[str]]
 def _patch_htaccess(content: str, rule_ids: Sequence[str]) -> tuple[str, list[str]]:
     lines = content.splitlines()
     applied: list[str] = []
-
-    if "csp-hardening" in rule_ids:
-        csp_updated = False
-        new_lines: list[str] = []
-        for line in lines:
-            if re.search(r"content-security-policy", line, re.IGNORECASE):
-                updated_line = re.sub(r"\s*'unsafe-inline'", "", line, flags=re.IGNORECASE)
-                if updated_line != line:
-                    csp_updated = True
-                new_lines.append(updated_line)
-            else:
-                new_lines.append(line)
-        lines = new_lines
-        if csp_updated:
-            applied.append("csp-hardening")
-
     joined_lower = "\n".join(lines).lower()
     directives: list[tuple[str, str]] = []
+
     for rid in rule_ids:
-        if rid in applied:
-            continue
         rule = SAFE_PATCH_RULES[rid]
         if rid == "hide-server-banner":
             if "header always unset x-powered-by" not in joined_lower:
@@ -406,7 +306,7 @@ def _patch_htaccess(content: str, rule_ids: Sequence[str]) -> tuple[str, list[st
 
     block = [
         "",
-        "# BERSEZ Güvenli Yapılandırma Yaması",
+        "# BERSEZ Basit 1-Satir Guvenlik Yamasi",
         "<IfModule mod_headers.c>",
         *[f"    {d}" for _, d in directives],
         "</IfModule>",
@@ -450,7 +350,6 @@ def _patch_vercel(content: str, rule_ids: Sequence[str]) -> tuple[str, list[str]
     for rid in rule_ids:
         rule = SAFE_PATCH_RULES[rid]
         if rid == "hide-server-banner":
-            # vercel.json X-Powered-By gizleme destekler
             if "x-powered-by" not in existing_by_key:
                 kv_list.append({"key": "X-Powered-By", "value": ""})
                 applied.append(rid)
@@ -459,14 +358,6 @@ def _patch_vercel(content: str, rule_ids: Sequence[str]) -> tuple[str, list[str]
         h_name = rule["header_name"]
         h_val = rule["header_value"]
         key_low = h_name.lower()
-        if rid == "csp-hardening" and key_low in existing_by_key:
-            cur_val = str(existing_by_key[key_low].get("value", ""))
-            cleaned = re.sub(r"\s*'unsafe-inline'", "", cur_val, flags=re.IGNORECASE)
-            if cleaned != cur_val:
-                existing_by_key[key_low]["value"] = cleaned
-                applied.append(rid)
-            continue
-
         if key_low not in existing_by_key:
             kv_list.append({"key": h_name, "value": h_val})
             existing_by_key[key_low] = kv_list[-1]
@@ -486,13 +377,13 @@ def apply_safe_config_patch(
         key = rid.strip()
         if key not in SAFE_PATCH_RULES:
             raise ConfigPatchError(
-                f"'{key}' kuralı güvenli otomatik yama kapsamında değil (ISO 27002 A.8.32 sınırı)."
+                f"'{key}' kuralı basit 1-satır güvenli yama sınırı dışındadır (ISO 27002 A.8.32)."
             )
         if key not in valid_rules:
             valid_rules.append(key)
 
     if not valid_rules:
-        raise ConfigPatchError("Uygulanacak en az bir güvenli yama kuralı seçmelisiniz.")
+        raise ConfigPatchError("Uygulanacak en az bir basit güvenli yama kuralı seçmelisiniz.")
 
     if config_type == "caddyfile":
         return _patch_caddyfile(clean_content, valid_rules)

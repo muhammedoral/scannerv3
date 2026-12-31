@@ -199,16 +199,18 @@ class AIAnalysisFinding(BaseModel):
     long_term_actions: list[str] = Field(min_length=1, max_length=8)
     remediation_code: str = Field(min_length=1, max_length=12_000)
 
-    # ISO/IEC 27001/27002/27005:2022 + Sektörel + Bilgi Ayrımı + Güvenli Yama alanları
+    # ISO/IEC 27001/27002/27005:2022 5×5 Matris + Sektörel + Ayrı 1–5 Bilgi Ölçeği
     is_informational: bool = False
     iso_likelihood_5: int = Field(default=2, ge=1, le=5)
     iso_consequence_5: int = Field(default=2, ge=1, le=5)
+    iso_risk_score_25: int = Field(default=4, ge=1, le=25)
     iso_matrix_level: str = "Düşük"
     iso_acceptance_decision: str = "Kabul Edilebilir"
     iso_acceptance_color: Literal["green", "amber", "red"] = "green"
     iso_controls: list[str] = Field(default_factory=list)
     sector_controls: list[str] = Field(default_factory=list)
     info_exposure_tier: str | None = None
+    info_exposure_scale_5: int = Field(default=0, ge=0, le=5)
     info_penalty: int = 0
     auto_patchable: bool = False
     patch_rule_id: str | None = None
@@ -246,7 +248,7 @@ def _priority_action_plan_for(
     ranked_findings = sorted(
         enumerate(actionable or list(findings)),
         key=lambda item: (
-            item[1].iso_likelihood_5 * item[1].iso_consequence_5,
+            item[1].iso_risk_score_25,
             _SEVERITY_POINTS[item[1].severity],
             -item[0],
         ),
@@ -258,7 +260,7 @@ def _priority_action_plan_for(
             title=finding.title,
             severity=finding.severity,
             risk_level=finding.risk_level,
-            risk_score=finding.risk_score,
+            risk_score=finding.iso_risk_score_25,
             source_tool=finding.source_tool,
             location=finding.location,
             action=(
@@ -306,7 +308,7 @@ class CorrelationSummary(BaseModel):
 
 
 class AIAnalysisResult(BaseModel):
-    security_score: int = Field(ge=0, le=100)
+    security_score: int | None = Field(default=None, ge=0, le=100)
     executive_summary: str = Field(min_length=1, max_length=5_000)
     finding_locations_summary: str = Field(min_length=1, max_length=3_000)
     findings: list[AIAnalysisFinding] = Field(max_length=500)
@@ -318,7 +320,14 @@ class AIAnalysisResult(BaseModel):
     sector_profile_label: str = "Genel (ISO 27001/27002/27005)"
     applied_standards: list[str] = Field(default_factory=list)
     risk_appetite: str = "Dengeli"
-    info_exposure_score: int = Field(default=100, ge=0, le=100)
+    iso_risk_score_25: int = Field(default=0, ge=0, le=25)
+    iso_max_likelihood_5: int = Field(default=0, ge=0, le=5)
+    iso_max_consequence_5: int = Field(default=0, ge=0, le=5)
+    iso_matrix_level: str = "Çok Düşük"
+    iso_acceptance_color: Literal["green", "amber", "red"] = "green"
+    iso_acceptance_decision: str = "Kabul Edilebilir"
+    info_exposure_score: int | None = Field(default=None, ge=0, le=100)
+    info_exposure_scale_5: int = Field(default=0, ge=0, le=5)
     info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] = "Düşük"
     actionable_findings_count: int = 0
     info_findings_count: int = 0
@@ -328,10 +337,13 @@ class AIAnalysisResult(BaseModel):
     @computed_field
     @property
     def iso_27005_risk_level(self) -> RiskLevel:
-        actionable = [f for f in self.findings if f.severity != "info"]
-        if not actionable:
-            return "Düşük"
-        return max(actionable, key=lambda finding: finding.risk_score).risk_level
+        if self.iso_matrix_level == "Çok Yüksek":
+            return "Kritik"
+        if self.iso_matrix_level == "Yüksek":
+            return "Yüksek"
+        if self.iso_matrix_level == "Orta":
+            return "Orta"
+        return "Düşük"
 
     @computed_field
     @property
@@ -374,8 +386,15 @@ class ScanReportResponse(BaseModel):
     security_headers: list[SecurityHeaderResult]
     engines: list[EngineResult] = Field(default_factory=list)
     security_score: int | None = Field(default=None, ge=0, le=100)
+    iso_risk_score_25: int = Field(default=0, ge=0, le=25)
+    iso_max_likelihood_5: int = Field(default=0, ge=0, le=5)
+    iso_max_consequence_5: int = Field(default=0, ge=0, le=5)
+    iso_matrix_level: str = "Çok Düşük"
+    iso_acceptance_color: Literal["green", "amber", "red"] = "green"
+    iso_acceptance_decision: str = "Kabul Edilebilir"
     iso_27005_risk_level: Literal["Düşük", "Orta", "Yüksek", "Kritik"] | None = None
     info_exposure_score: int | None = Field(default=None, ge=0, le=100)
+    info_exposure_scale_5: int = Field(default=0, ge=0, le=5)
     info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] | None = None
     actionable_findings_count: int = 0
     info_findings_count: int = 0
@@ -396,10 +415,11 @@ class ScanReportResponse(BaseModel):
 
     @model_validator(mode="after")
     def populate_legacy_risk_summaries(self) -> "ScanReportResponse":
-        # Eski kayıtlar veya ISO alanları eksik raporlar için otomatik kalibrasyon
-        if self.findings and (
-            self.info_exposure_score is None or not self.iso_matrix_summary
-        ):
+        # Eski kayıtlar veya 5×5 matris ızgarası eksik raporları otomatik yeni ISO 5×5'e çevir
+        has_grid = isinstance(self.iso_matrix_summary, dict) and bool(
+            self.iso_matrix_summary.get("matrix_grid")
+        )
+        if self.findings and not has_grid:
             raw_dicts = [f.model_dump() for f in self.findings]
             enriched, iso_summary = enrich_and_score_findings(
                 raw_dicts, sector_profile=self.sector_profile
@@ -409,10 +429,16 @@ class ScanReportResponse(BaseModel):
             self.sector_profile_label = iso_summary["sector_profile_label"]
             self.applied_standards = iso_summary["applied_standards"]
             self.risk_appetite = iso_summary["risk_appetite"]
-            if self.security_score is None:
-                self.security_score = iso_summary["security_score"]
+            self.security_score = None
+            self.iso_risk_score_25 = iso_summary["iso_risk_score_25"]
+            self.iso_max_likelihood_5 = iso_summary["iso_max_likelihood_5"]
+            self.iso_max_consequence_5 = iso_summary["iso_max_consequence_5"]
+            self.iso_matrix_level = iso_summary["iso_matrix_level"]
+            self.iso_acceptance_color = iso_summary["iso_acceptance_color"]
+            self.iso_acceptance_decision = iso_summary["iso_acceptance_decision"]
             self.iso_27005_risk_level = iso_summary["iso_27005_risk_level"]
-            self.info_exposure_score = iso_summary["info_exposure_score"]
+            self.info_exposure_score = None
+            self.info_exposure_scale_5 = iso_summary["info_exposure_scale_5"]
             self.info_exposure_level = iso_summary["info_exposure_level"]
             self.actionable_findings_count = iso_summary["actionable_findings_count"]
             self.info_findings_count = iso_summary["info_findings_count"]
@@ -425,8 +451,6 @@ class ScanReportResponse(BaseModel):
             self.priority_action_plan = _priority_action_plan_for(self.findings)
         if self.iso_27005_risk_level is None:
             self.iso_27005_risk_level = "Düşük"
-        if self.info_exposure_score is None:
-            self.info_exposure_score = 100
         if self.info_exposure_level is None:
             self.info_exposure_level = "Düşük"
         return self
