@@ -1,7 +1,20 @@
-type Severity = "critical" | "high" | "medium" | "low" | "info" | "unknown";
 export type SectorProfile = "general" | "finance" | "privacy" | "cloud";
 export type AssetCriticality = "standard" | "high" | "critical";
 export type PiiRole = "none" | "controller" | "processor" | "both";
+export type IsoRiskLevel =
+  | "Çok Yüksek"
+  | "Yüksek"
+  | "Orta"
+  | "Düşük"
+  | "Çok Düşük";
+
+export const ISO_RISK_LEVELS: IsoRiskLevel[] = [
+  "Çok Yüksek",
+  "Yüksek",
+  "Orta",
+  "Düşük",
+  "Çok Düşük",
+];
 
 export type SoAEntry = {
   control_id: string;
@@ -12,7 +25,7 @@ export type SoAEntry = {
 
 export type PdfReportFinding = {
   title: string;
-  severity: Severity;
+  severity?: string;
   owasp_category: string;
   source_tool: string;
   location: string;
@@ -30,14 +43,16 @@ export type PdfReportFinding = {
   is_informational?: boolean;
   iso_likelihood_5?: number;
   iso_consequence_5?: number;
+  iso_likelihood_label?: string;
+  iso_consequence_label?: string;
   iso_risk_score_25?: number;
-  iso_matrix_level?: string;
+  iso_matrix_level?: IsoRiskLevel | string;
   iso_acceptance_decision?: string;
   iso_acceptance_color?: "green" | "amber" | "red";
   residual_likelihood_5?: number;
   residual_consequence_5?: number;
   residual_risk_score_25?: number;
-  residual_matrix_level?: string;
+  residual_matrix_level?: IsoRiskLevel | string;
   residual_acceptance_decision?: string;
   residual_acceptance_color?: "green" | "amber" | "red";
   iso_controls?: string[];
@@ -84,19 +99,17 @@ export type PdfReportData = {
     findings: unknown[];
     raw_summary: Record<string, unknown>;
   }[];
-  security_score?: number | null;
   iso_risk_score_25?: number;
   iso_max_likelihood_5?: number;
   iso_max_consequence_5?: number;
-  iso_matrix_level?: string;
+  iso_matrix_level?: IsoRiskLevel | string;
   iso_acceptance_color?: "green" | "amber" | "red";
   iso_acceptance_decision?: string;
   residual_iso_risk_score_25?: number;
-  residual_iso_matrix_level?: string;
+  residual_iso_matrix_level?: IsoRiskLevel | string;
   residual_iso_acceptance_color?: "green" | "amber" | "red";
   residual_iso_acceptance_decision?: string;
   iso_27005_risk_level?: string | null;
-  info_exposure_score?: number | null;
   info_exposure_scale_5?: number;
   info_exposure_level?: string | null;
   actionable_findings_count?: number;
@@ -115,30 +128,19 @@ export type PdfReportData = {
   };
   executive_summary: string | null;
   finding_locations_summary: string | null;
-  severity_distribution?: Record<Severity, number> | null;
   findings: PdfReportFinding[];
   owasp_distribution?: Record<string, number>;
 };
 
-const SEVERITY_ORDER: Severity[] = [
-  "critical",
-  "high",
-  "medium",
-  "low",
-  "unknown",
-  "info",
-];
-
-const SEVERITY_META: Record<
-  Severity,
-  { label: string; color: string; bg: string; text: string }
+const ISO_LEVEL_META: Record<
+  IsoRiskLevel,
+  { color: string; bg: string; text: string }
 > = {
-  critical: { label: "Kritik", color: "#dc2626", bg: "#fee2e2", text: "#991b1b" },
-  high: { label: "Yüksek", color: "#ea580c", bg: "#ffedd5", text: "#9a3412" },
-  medium: { label: "Orta", color: "#d97706", bg: "#fef3c7", text: "#92400e" },
-  low: { label: "Düşük", color: "#059669", bg: "#d1fae5", text: "#065f46" },
-  unknown: { label: "Belirsiz", color: "#64748b", bg: "#f1f5f9", text: "#334155" },
-  info: { label: "Bilgi", color: "#0284c7", bg: "#e0f2fe", text: "#075985" },
+  "Çok Yüksek": { color: "#dc2626", bg: "#fee2e2", text: "#991b1b" },
+  Yüksek: { color: "#ea580c", bg: "#ffedd5", text: "#9a3412" },
+  Orta: { color: "#d97706", bg: "#fef3c7", text: "#92400e" },
+  Düşük: { color: "#16a34a", bg: "#dcfce7", text: "#166534" },
+  "Çok Düşük": { color: "#059669", bg: "#ecfdf5", text: "#065f46" },
 };
 
 const ACCEPTANCE_META: Record<
@@ -176,7 +178,7 @@ const ENGINE_STATUS_LABEL: Record<string, { label: string; bg: string; color: st
 };
 
 // ISO/IEC 27005:2022 Ek A Tablo A.3 (Olasılık 1..5 × Sonuç / Etki 1..5)
-const TABLE_A3: Record<number, Record<number, string>> = {
+const TABLE_A3: Record<number, Record<number, IsoRiskLevel>> = {
   1: { 1: "Çok Düşük", 2: "Çok Düşük", 3: "Düşük", 4: "Düşük", 5: "Düşük" },
   2: { 1: "Çok Düşük", 2: "Düşük", 3: "Düşük", 4: "Orta", 5: "Orta" },
   3: { 1: "Düşük", 2: "Düşük", 3: "Orta", 4: "Yüksek", 5: "Yüksek" },
@@ -184,7 +186,7 @@ const TABLE_A3: Record<number, Record<number, string>> = {
   5: { 1: "Orta", 2: "Yüksek", 3: "Yüksek", 4: "Çok Yüksek", 5: "Çok Yüksek" },
 };
 
-const MATRIX_CELL_COLORS: Record<string, { bg: string; text: string }> = {
+const MATRIX_CELL_COLORS: Record<IsoRiskLevel, { bg: string; text: string }> = {
   "Çok Düşük": { bg: "#ecfdf5", text: "#065f46" },
   Düşük: { bg: "#dcfce7", text: "#166534" },
   Orta: { bg: "#fef3c7", text: "#92400e" },
@@ -201,20 +203,39 @@ function esc(value: string | number | null | undefined): string {
     .replace(/'/g, "&#39;");
 }
 
-function computeSeverityDist(report: PdfReportData): Record<Severity, number> {
-  if (report.severity_distribution) return report.severity_distribution;
-  const dist: Record<Severity, number> = {
-    critical: 0,
-    high: 0,
-    medium: 0,
-    low: 0,
-    info: 0,
-    unknown: 0,
-  };
-  for (const f of report.findings) {
-    dist[f.severity] = (dist[f.severity] ?? 0) + 1;
+function isInfoFinding(f: PdfReportFinding): boolean {
+  return Boolean(f.is_informational) || f.severity === "info";
+}
+
+function resolveIsoLevel(f: PdfReportFinding): IsoRiskLevel {
+  if (f.iso_matrix_level && f.iso_matrix_level in ISO_LEVEL_META) {
+    return f.iso_matrix_level as IsoRiskLevel;
   }
-  return dist;
+  const l = Math.max(1, Math.min(5, f.iso_likelihood_5 ?? 2));
+  const c = Math.max(1, Math.min(5, f.iso_consequence_5 ?? 2));
+  return TABLE_A3[l][c];
+}
+
+function computeIsoLevelDist(report: PdfReportData): Record<IsoRiskLevel, number> {
+  const counts: Record<IsoRiskLevel, number> = {
+    "Çok Yüksek": 0,
+    Yüksek: 0,
+    Orta: 0,
+    Düşük: 0,
+    "Çok Düşük": 0,
+  };
+  const fromSummary = report.iso_matrix_summary?.matrix_counts;
+  if (fromSummary) {
+    for (const lvl of ISO_RISK_LEVELS) {
+      counts[lvl] = Number(fromSummary[lvl] ?? 0);
+    }
+    return counts;
+  }
+  for (const f of report.findings) {
+    if (isInfoFinding(f)) continue;
+    counts[resolveIsoLevel(f)] += 1;
+  }
+  return counts;
 }
 
 function computeOwaspDist(report: PdfReportData): [string, number][] {
@@ -222,6 +243,7 @@ function computeOwaspDist(report: PdfReportData): [string, number][] {
     report.owasp_distribution && Object.keys(report.owasp_distribution).length > 0
       ? report.owasp_distribution
       : report.findings.reduce<Record<string, number>>((acc, f) => {
+          if (isInfoFinding(f)) return acc;
           const k = f.owasp_category || "N/A";
           acc[k] = (acc[k] ?? 0) + 1;
           return acc;
@@ -236,7 +258,7 @@ function getMatrixGrid(report: PdfReportData): number[][] {
   }
   const grid = Array.from({ length: 5 }, () => [0, 0, 0, 0, 0]);
   for (const f of report.findings) {
-    if (f.severity === "info") continue;
+    if (isInfoFinding(f)) continue;
     const l = Math.max(1, Math.min(5, f.iso_likelihood_5 ?? 2));
     const c = Math.max(1, Math.min(5, f.iso_consequence_5 ?? 2));
     grid[l - 1][c - 1] += 1;
@@ -258,7 +280,7 @@ function buildIsoMatrixTableHtml(grid: number[][]): string {
         .map((c) => {
           const level = TABLE_A3[l][c];
           const count = grid[l - 1]?.[c - 1] ?? 0;
-          const colors = MATRIX_CELL_COLORS[level] ?? { bg: "#f8fafc", text: "#334155" };
+          const colors = MATRIX_CELL_COLORS[level];
           const border = count > 0 ? "2px solid #0f172a" : "1px solid #cbd5e1";
           return `
             <td style="width:18%;height:26px;text-align:center;vertical-align:middle;background:${colors.bg};color:${colors.text};border:${border};font-size:10px;font-weight:${count > 0 ? "800" : "500"};">
@@ -278,7 +300,7 @@ function buildIsoMatrixTableHtml(grid: number[][]): string {
     <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
       <thead>
         <tr>
-          <th style="width:10%;font-size:8.3px;color:#64748b;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">O\\S</th>
+          <th style="width:10%;font-size:8.3px;color:#64748b;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">O\\E</th>
           <th style="font-size:8.3px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E1</th>
           <th style="font-size:8.3px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E2</th>
           <th style="font-size:8.3px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E3</th>
@@ -289,7 +311,7 @@ function buildIsoMatrixTableHtml(grid: number[][]): string {
       <tbody>${rowsHtml}</tbody>
     </table>
     <div style="font-size:8.2px;color:#64748b;margin-top:4px;line-height:1.35;">
-      Dikey: <strong>Olasılık (O1–O5)</strong> · Yatay: <strong>Sonuç / Etki (E1–E5)</strong>. Koyu çerçeve aktif bulgu sayısını gösterir.
+      Dikey: <strong>Olasılık (O1–O5, Tablo A.2)</strong> · Yatay: <strong>Sonuç / Etki (E1–E5, Tablo A.1)</strong>. Koyu çerçeve aktif zafiyet adedini gösterir.
     </div>
   `;
 }
@@ -309,7 +331,8 @@ function buildInfoScaleBarHtml(scale: number): string {
 }
 
 function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
-  const sm = SEVERITY_META[f.severity] ?? SEVERITY_META.unknown;
+  const isoLevel = resolveIsoLevel(f);
+  const lm = ISO_LEVEL_META[isoLevel];
   const accColor = f.iso_acceptance_color ?? "amber";
   const acc = ACCEPTANCE_META[accColor] ?? ACCEPTANCE_META.amber;
   const l5 = f.iso_likelihood_5 ?? 2;
@@ -333,11 +356,11 @@ function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
   const patchCode = (f.remediation_code || "").trim().slice(0, 620);
 
   return `
-    <div style="border:1px solid #cbd5e1;border-left:4px solid ${sm.color};border-radius:8px;background:#ffffff;padding:10px 12px;">
+    <div style="border:1px solid #cbd5e1;border-left:4px solid ${lm.color};border-radius:8px;background:#ffffff;padding:10px 12px;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
         <div style="flex:1;min-width:0;">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span style="padding:2px 6px;border-radius:4px;background:${sm.bg};color:${sm.text};font-size:8.6px;font-weight:800;text-transform:uppercase;">${sm.label}</span>
+            <span style="padding:2px 6px;border-radius:4px;background:${lm.bg};color:${lm.text};font-size:8.6px;font-weight:800;text-transform:uppercase;">${esc(isoLevel)}</span>
             <span style="font-size:11.8px;font-weight:700;color:#0f172a;">#${index + 1} ${esc(f.title)}</span>
           </div>
           <div style="font-size:9.3px;color:#475569;margin-top:3px;font-family:ui-monospace,Consolas,monospace;word-break:break-word;">
@@ -367,15 +390,13 @@ function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
       </div>
 
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;padding:5px 8px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;font-size:9.1px;color:#334155;">
-        <span>Risk Düzeyi: <strong>${esc(f.iso_matrix_level ?? "-")}</strong></span>
+        <span>Olasılık: <strong>${esc(f.iso_likelihood_label ?? `O${l5}`)}</strong></span>
+        <span>·</span>
+        <span>Sonuç / Etki: <strong>${esc(f.iso_consequence_label ?? `E${c5}`)}</strong></span>
         <span>·</span>
         <span>İşleme: <strong>${esc(f.risk_treatment)}</strong></span>
         <span>·</span>
-        <span>Gizlilik: <strong>${esc(f.confidentiality_impact)}</strong></span>
-        <span>·</span>
-        <span>Bütünlük: <strong>${esc(f.integrity_impact)}</strong></span>
-        <span>·</span>
-        <span>Erişilebilirlik: <strong>${esc(f.availability_impact)}</strong></span>
+        <span>CIA: <strong>G:${esc(f.confidentiality_impact)} / B:${esc(f.integrity_impact)} / E:${esc(f.availability_impact)}</strong></span>
       </div>
 
       ${
@@ -416,13 +437,13 @@ function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
 }
 
 export async function exportBersezReportPdf(report: PdfReportData): Promise<void> {
-  const dist = computeSeverityDist(report);
+  const isoDist = computeIsoLevelDist(report);
   const owaspEntries = computeOwaspDist(report);
   const maxOwasp = Math.max(1, ...owaspEntries.map(([, v]) => v));
   const formattedDate = new Date(report.checked_at).toLocaleString("tr-TR");
 
-  const actionableFindings = report.findings.filter((f) => f.severity !== "info");
-  const infoFindings = report.findings.filter((f) => f.severity === "info");
+  const actionableFindings = report.findings.filter((f) => !isInfoFinding(f));
+  const infoFindings = report.findings.filter((f) => isInfoFinding(f));
   const standards = report.applied_standards?.length
     ? report.applied_standards
     : ["ISO/IEC 27001:2022", "ISO/IEC 27002:2022", "ISO/IEC 27005:2022"];
@@ -503,7 +524,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
         <div style="flex:1.05;display:flex;flex-direction:column;gap:7px;">
           <div style="border:1px solid ${acc.border};border-radius:8px;background:${acc.bg};padding:8px 11px;">
             <div style="font-size:8.2px;font-weight:800;letter-spacing:0.7px;color:${acc.text};">
-              MEVCUT RİSK DÜZEYİ (OLASIIK × SONUÇ / ETKİ)
+              MEVCUT RİSK DÜZEYİ (OLASILIK × SONUÇ / ETKİ)
             </div>
             <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:3px;">
               <span style="font-size:18px;font-weight:800;color:#0f172a;">${risk25} / 25</span>
@@ -512,7 +533,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
               </span>
             </div>
             <div style="font-size:9.5px;font-weight:700;color:${acc.text};margin-top:3px;">
-              Kabul Kararı: ${esc(report.iso_acceptance_decision ?? acc.label)}
+              Kabul Kararı (Tablo A.6): ${esc(report.iso_acceptance_decision ?? acc.label)}
             </div>
           </div>
 
@@ -574,16 +595,16 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     );
   }
 
-  // 4. Kompakt Ciddiyet & OWASP Dağılımı
-  const maxSev = Math.max(1, ...SEVERITY_ORDER.map((s) => dist[s] ?? 0));
-  const sevBars = SEVERITY_ORDER.map((s) => {
-    const val = dist[s] ?? 0;
-    const pct = val > 0 ? Math.max(8, Math.round((val / maxSev) * 100)) : 0;
+  // 4. Saf ISO/IEC 27005 Risk Düzeyi & OWASP Dağılımı
+  const maxIsoCount = Math.max(1, ...ISO_RISK_LEVELS.map((lvl) => isoDist[lvl] ?? 0));
+  const isoBars = ISO_RISK_LEVELS.map((lvl) => {
+    const val = isoDist[lvl] ?? 0;
+    const pct = val > 0 ? Math.max(10, Math.round((val / maxIsoCount) * 100)) : 0;
     return `
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:9.5px;">
-        <span style="width:60px;color:#334155;font-weight:600;">${SEVERITY_META[s].label}</span>
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:5px;font-size:9.5px;">
+        <span style="width:68px;color:#334155;font-weight:600;">${esc(lvl)}</span>
         <div style="flex:1;height:6.5px;background:#e2e8f0;border-radius:4px;overflow:hidden;">
-          <div style="height:100%;width:${pct}%;background:${SEVERITY_META[s].color};"></div>
+          <div style="height:100%;width:${pct}%;background:${ISO_LEVEL_META[lvl].color};"></div>
         </div>
         <strong style="width:18px;text-align:right;color:#0f172a;">${val}</strong>
       </div>`;
@@ -592,28 +613,28 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
   const owaspBars =
     owaspEntries.length > 0
       ? owaspEntries
-          .slice(0, 6)
+          .slice(0, 5)
           .map(
             ([cat, count]) => `
-            <div style="margin-bottom:4px;">
+            <div style="margin-bottom:5px;">
               <div style="display:flex;justify-content:space-between;font-size:9.2px;color:#1e293b;margin-bottom:2px;gap:6px;">
                 <span style="word-break:break-word;">${esc(cat)}</span>
                 <strong style="flex-shrink:0;">${count}</strong>
               </div>
               <div style="height:5.5px;background:#e2e8f0;border-radius:4px;overflow:hidden;">
-                <div style="height:100%;width:${Math.max(8, Math.round((count / maxOwasp) * 100))}%;background:#0284c7;"></div>
+                <div style="height:100%;width:${Math.max(10, Math.round((count / maxOwasp) * 100))}%;background:#0284c7;"></div>
               </div>
             </div>`,
           )
           .join("")
-      : `<div style="font-size:9.5px;color:#64748b;">OWASP dağılım verisi yok.</div>`;
+      : `<div style="font-size:9.5px;color:#64748b;">Aktif zafiyetlerde OWASP dağılım verisi yok.</div>`;
 
   blocks.push(
     createBlock(`
       <div style="display:flex;gap:12px;align-items:stretch;">
         <div style="flex:1;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:9px 11px;">
-          <div style="font-size:10px;font-weight:800;color:#0f172a;margin-bottom:6px;">Bulgu Ciddiyet Dağılımı</div>
-          ${sevBars}
+          <div style="font-size:10px;font-weight:800;color:#0f172a;margin-bottom:6px;">ISO/IEC 27005 Risk Düzeyi Dağılımı (${actionableFindings.length})</div>
+          ${isoBars}
         </div>
         <div style="flex:1;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:9px 11px;">
           <div style="font-size:10px;font-weight:800;color:#0f172a;margin-bottom:6px;">OWASP Top 10 (2021) Dağılımı</div>
@@ -823,7 +844,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     `),
   );
 
-  // 9. Kapsam Sınırları vs. Mezuniyet Projesi (Faz 2) Yol Haritası
+  // 9. Gerçek Kapsam Sınırları vs. Mezuniyet Projesi (Faz 2) Yol Haritası
   const boundariesHtml = (report.scope_boundaries ?? [])
     .map((b) => `<li style="margin-bottom:2px;">${esc(b)}</li>`)
     .join("");

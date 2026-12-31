@@ -7,59 +7,19 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validat
 from app.engines.base import EngineResult
 from app.iso_scoring import (
     ISO_27005_2022_METHODOLOGY,
+    ISO_LEVEL_RANK,
+    ISO_RISK_LEVELS,
     AssetCriticality,
+    IsoRiskLevel,
     PiiRole,
     SectorProfile,
     enrich_and_score_findings,
 )
 
-RiskLevel = Literal["Düşük", "Orta", "Yüksek", "Kritik"]
-RiskLikelihood = Literal["Düşük", "Orta", "Yüksek"]
 ImpactLevel = Literal["Yok", "Düşük", "Orta", "Yüksek", "Belirsiz"]
 ConfigTypeLiteral = Literal["caddyfile", "nginx", "htaccess", "vercel"]
 
 ISO_27005_RISK_METHOD = ISO_27005_2022_METHODOLOGY
-
-_LIKELIHOOD_POINTS: dict[RiskLikelihood, int] = {"Düşük": 1, "Orta": 2, "Yüksek": 3}
-_IMPACT_POINTS: dict[ImpactLevel, int] = {
-    "Yok": 0,
-    "Düşük": 1,
-    "Orta": 2,
-    "Yüksek": 3,
-    "Belirsiz": 2,
-}
-_SEVERITY_POINTS: dict[str, int] = {
-    "info": 0,
-    "low": 1,
-    "unknown": 1,
-    "medium": 2,
-    "high": 3,
-    "critical": 4,
-}
-
-
-def _finding_risk_score(
-    likelihood: RiskLikelihood,
-    confidentiality: ImpactLevel,
-    integrity: ImpactLevel,
-    availability: ImpactLevel,
-) -> int:
-    impact = max(
-        _IMPACT_POINTS[confidentiality],
-        _IMPACT_POINTS[integrity],
-        _IMPACT_POINTS[availability],
-    )
-    return _LIKELIHOOD_POINTS[likelihood] * impact
-
-
-def _risk_level_for_score(score: int) -> RiskLevel:
-    if score >= 7:
-        return "Kritik"
-    if score >= 5:
-        return "Yüksek"
-    if score >= 3:
-        return "Orta"
-    return "Düşük"
 
 
 class DomainChallengeRequest(BaseModel):
@@ -168,6 +128,8 @@ class NmapResult(BaseModel):
 
 
 class SeverityDistribution(BaseModel):
+    """Dahili uyumluluk için tutulur; birincil dağıtım iso_matrix_summary.matrix_counts'tur."""
+
     critical: int = 0
     high: int = 0
     medium: int = 0
@@ -179,8 +141,8 @@ class SeverityDistribution(BaseModel):
 class PriorityAction(BaseModel):
     priority: int
     title: str
-    severity: Literal["info", "low", "medium", "high", "critical", "unknown"]
-    risk_level: RiskLevel
+    iso_matrix_level: IsoRiskLevel
+    risk_level: IsoRiskLevel
     risk_score: int
     source_tool: str
     location: str
@@ -196,36 +158,38 @@ class SoAEntry(BaseModel):
 
 class AIAnalysisFinding(BaseModel):
     title: str = Field(min_length=1, max_length=300)
-    severity: Literal["info", "low", "medium", "high", "critical", "unknown"]
+    severity: Literal["info", "low", "medium", "high", "critical", "unknown"] = "low"
     owasp_category: str = Field(min_length=1, max_length=200)
     source_tool: str = Field(min_length=1, max_length=80)
     location: str = Field(min_length=1, max_length=1_000)
     threat_scenario: str = Field(min_length=1, max_length=2_000)
     impact: str = Field(min_length=1, max_length=2_000)
-    risk_likelihood: RiskLikelihood
-    confidentiality_impact: ImpactLevel
-    integrity_impact: ImpactLevel
-    availability_impact: ImpactLevel
+    risk_likelihood: str = "Olası"
+    confidentiality_impact: ImpactLevel = "Belirsiz"
+    integrity_impact: ImpactLevel = "Belirsiz"
+    availability_impact: ImpactLevel = "Belirsiz"
     business_continuity_impact: str = Field(min_length=1, max_length=1_500)
     risk_rationale: str = Field(min_length=1, max_length=1_500)
-    risk_treatment: Literal["Azaltma", "Kabul", "Kaçınma", "Paylaşma"]
+    risk_treatment: Literal["Azaltma", "Kabul", "Kaçınma", "Paylaşma"] = "Azaltma"
     description: str = Field(min_length=1, max_length=3_000)
     short_term_actions: list[str] = Field(min_length=1, max_length=8)
     long_term_actions: list[str] = Field(min_length=1, max_length=8)
     remediation_code: str = Field(min_length=1, max_length=12_000)
 
-    # ISO/IEC 27001/27002/27005:2022 5×5 Matris + Artık Risk + ISO 27701 + 1–5 Bilgi
+    # Tek Düzlem: ISO/IEC 27005:2022 5×5 Matris + Artık Risk + ISO 27701 + Ayrı 1–5 Bilgi
     is_informational: bool = False
     iso_likelihood_5: int = Field(default=2, ge=1, le=5)
     iso_consequence_5: int = Field(default=2, ge=1, le=5)
+    iso_likelihood_label: str = "2 - Düşük (Rather Unlikely)"
+    iso_consequence_label: str = "2 - Belirgin (Significant)"
     iso_risk_score_25: int = Field(default=4, ge=1, le=25)
-    iso_matrix_level: str = "Düşük"
+    iso_matrix_level: IsoRiskLevel = "Düşük"
     iso_acceptance_decision: str = "Kabul Edilebilir"
     iso_acceptance_color: Literal["green", "amber", "red"] = "green"
     residual_likelihood_5: int = Field(default=1, ge=1, le=5)
     residual_consequence_5: int = Field(default=1, ge=1, le=5)
     residual_risk_score_25: int = Field(default=1, ge=1, le=25)
-    residual_matrix_level: str = "Çok Düşük"
+    residual_matrix_level: IsoRiskLevel = "Çok Düşük"
     residual_acceptance_decision: str = "Kabul Edilebilir"
     residual_acceptance_color: Literal["green", "amber", "red"] = "green"
     iso_controls: list[str] = Field(default_factory=list)
@@ -241,37 +205,34 @@ class AIAnalysisFinding(BaseModel):
     @computed_field
     @property
     def risk_score(self) -> int:
-        return _finding_risk_score(
-            self.risk_likelihood,
-            self.confidentiality_impact,
-            self.integrity_impact,
-            self.availability_impact,
-        )
+        return self.iso_risk_score_25
 
     @computed_field
     @property
-    def risk_level(self) -> RiskLevel:
-        return _risk_level_for_score(self.risk_score)
+    def risk_level(self) -> IsoRiskLevel:
+        return self.iso_matrix_level
 
 
 def _severity_distribution_for(
     findings: Sequence[AIAnalysisFinding],
 ) -> SeverityDistribution:
-    counts = {severity: 0 for severity in _SEVERITY_POINTS}
+    counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0, "unknown": 0}
     for finding in findings:
-        counts[finding.severity] += 1
+        key = "info" if finding.is_informational else finding.severity
+        if key in counts:
+            counts[key] += 1
     return SeverityDistribution(**counts)
 
 
 def _priority_action_plan_for(
     findings: Sequence[AIAnalysisFinding],
 ) -> list[PriorityAction]:
-    actionable = [f for f in findings if f.severity != "info"]
+    actionable = [f for f in findings if not f.is_informational]
     ranked_findings = sorted(
-        enumerate(actionable or list(findings)),
+        enumerate(actionable),
         key=lambda item: (
+            ISO_LEVEL_RANK.get(item[1].iso_matrix_level, 1),
             item[1].iso_risk_score_25,
-            _SEVERITY_POINTS[item[1].severity],
             -item[0],
         ),
         reverse=True,
@@ -280,8 +241,8 @@ def _priority_action_plan_for(
         PriorityAction(
             priority=priority,
             title=finding.title,
-            severity=finding.severity,
-            risk_level=finding.risk_level,
+            iso_matrix_level=finding.iso_matrix_level,
+            risk_level=finding.iso_matrix_level,
             risk_score=finding.iso_risk_score_25,
             source_tool=finding.source_tool,
             location=finding.location,
@@ -299,7 +260,7 @@ class ScanReportFinding(AIAnalysisFinding):
     location: str = "Mevcut raporda konum belirtilmemiş."
     threat_scenario: str = "Mevcut raporda tehdit senaryosu belirtilmemiş."
     impact: str = "Mevcut raporda etki belirtilmemiş."
-    risk_likelihood: RiskLikelihood = "Orta"
+    risk_likelihood: str = "Olası"
     confidentiality_impact: ImpactLevel = "Belirsiz"
     integrity_impact: ImpactLevel = "Belirsiz"
     availability_impact: ImpactLevel = "Belirsiz"
@@ -330,7 +291,7 @@ class CorrelationSummary(BaseModel):
 
 
 class AIAnalysisResult(BaseModel):
-    security_score: int | None = Field(default=None, ge=0, le=100)
+    security_score: int | None = None
     executive_summary: str = Field(min_length=1, max_length=5_000)
     finding_locations_summary: str = Field(min_length=1, max_length=3_000)
     findings: list[AIAnalysisFinding] = Field(max_length=500)
@@ -352,16 +313,16 @@ class AIAnalysisResult(BaseModel):
     iso_risk_score_25: int = Field(default=0, ge=0, le=25)
     iso_max_likelihood_5: int = Field(default=0, ge=0, le=5)
     iso_max_consequence_5: int = Field(default=0, ge=0, le=5)
-    iso_matrix_level: str = "Çok Düşük"
+    iso_matrix_level: IsoRiskLevel = "Çok Düşük"
     iso_acceptance_color: Literal["green", "amber", "red"] = "green"
     iso_acceptance_decision: str = "Kabul Edilebilir"
 
     residual_iso_risk_score_25: int = Field(default=0, ge=0, le=25)
-    residual_iso_matrix_level: str = "Çok Düşük"
+    residual_iso_matrix_level: IsoRiskLevel = "Çok Düşük"
     residual_iso_acceptance_color: Literal["green", "amber", "red"] = "green"
     residual_iso_acceptance_decision: str = "Kabul Edilebilir"
 
-    info_exposure_score: int | None = Field(default=None, ge=0, le=100)
+    info_exposure_score: int | None = None
     info_exposure_scale_5: int = Field(default=0, ge=0, le=5)
     info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] = "Düşük"
     actionable_findings_count: int = 0
@@ -374,14 +335,8 @@ class AIAnalysisResult(BaseModel):
 
     @computed_field
     @property
-    def iso_27005_risk_level(self) -> RiskLevel:
-        if self.iso_matrix_level == "Çok Yüksek":
-            return "Kritik"
-        if self.iso_matrix_level == "Yüksek":
-            return "Yüksek"
-        if self.iso_matrix_level == "Orta":
-            return "Orta"
-        return "Düşük"
+    def iso_27005_risk_level(self) -> IsoRiskLevel:
+        return self.iso_matrix_level
 
     @computed_field
     @property
@@ -403,6 +358,8 @@ class AIAnalysisResult(BaseModel):
     def owasp_distribution(self) -> dict[str, int]:
         distribution: dict[str, int] = {}
         for finding in self.findings:
+            if finding.is_informational:
+                continue
             category = finding.owasp_category.strip() or "N/A"
             distribution[category] = distribution.get(category, 0) + 1
         return distribution
@@ -429,19 +386,19 @@ class ScanReportResponse(BaseModel):
     tls: TLSCertificateResult
     security_headers: list[SecurityHeaderResult]
     engines: list[EngineResult] = Field(default_factory=list)
-    security_score: int | None = Field(default=None, ge=0, le=100)
+    security_score: int | None = None
     iso_risk_score_25: int = Field(default=0, ge=0, le=25)
     iso_max_likelihood_5: int = Field(default=0, ge=0, le=5)
     iso_max_consequence_5: int = Field(default=0, ge=0, le=5)
-    iso_matrix_level: str = "Çok Düşük"
+    iso_matrix_level: IsoRiskLevel = "Çok Düşük"
     iso_acceptance_color: Literal["green", "amber", "red"] = "green"
     iso_acceptance_decision: str = "Kabul Edilebilir"
     residual_iso_risk_score_25: int = Field(default=0, ge=0, le=25)
-    residual_iso_matrix_level: str = "Çok Düşük"
+    residual_iso_matrix_level: IsoRiskLevel = "Çok Düşük"
     residual_iso_acceptance_color: Literal["green", "amber", "red"] = "green"
     residual_iso_acceptance_decision: str = "Kabul Edilebilir"
-    iso_27005_risk_level: Literal["Düşük", "Orta", "Yüksek", "Kritik"] | None = None
-    info_exposure_score: int | None = Field(default=None, ge=0, le=100)
+    iso_27005_risk_level: str | None = None
+    info_exposure_score: int | None = None
     info_exposure_scale_5: int = Field(default=0, ge=0, le=5)
     info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] | None = None
     actionable_findings_count: int = 0
@@ -465,10 +422,14 @@ class ScanReportResponse(BaseModel):
     nmap: NmapResult | None = None
 
     @model_validator(mode="after")
-    def populate_legacy_risk_summaries(self) -> "ScanReportResponse":
-        # Eski kayıtlar veya SoA/Artık Risk alanları eksik raporları otomatik kalibre et
-        has_soa = bool(self.soa_entries)
-        if self.findings and not has_soa:
+    def ensure_pure_iso_27005(self) -> "ScanReportResponse":
+        # Eski kayıtlar veya 'unknown' / 'Kritik' kalıntısı barındıran raporları saf ISO 27005'e kalibre et
+        has_legacy_label = (
+            not self.soa_entries
+            or self.iso_27005_risk_level not in ISO_RISK_LEVELS
+            or any((not f.is_informational and f.severity == "unknown") for f in self.findings)
+        )
+        if self.findings and has_legacy_label:
             raw_dicts = [f.model_dump() for f in self.findings]
             header_dicts = [h.model_dump() for h in self.security_headers]
             enriched, iso_summary = enrich_and_score_findings(
@@ -514,12 +475,11 @@ class ScanReportResponse(BaseModel):
             self.future_roadmap = iso_summary["future_roadmap"]
             self.iso_matrix_summary = iso_summary["iso_matrix_summary"]
 
-        if self.severity_distribution is None:
-            self.severity_distribution = _severity_distribution_for(self.findings)
-        if not self.priority_action_plan:
-            self.priority_action_plan = _priority_action_plan_for(self.findings)
-        if self.iso_27005_risk_level is None:
-            self.iso_27005_risk_level = "Düşük"
+        self.security_score = None
+        self.info_exposure_score = None
+        self.iso_27005_risk_level = self.iso_matrix_level
+        self.severity_distribution = _severity_distribution_for(self.findings)
+        self.priority_action_plan = _priority_action_plan_for(self.findings)
         if self.info_exposure_level is None:
             self.info_exposure_level = "Düşük"
         return self

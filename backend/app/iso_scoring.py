@@ -1,22 +1,31 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 SectorProfile = Literal["general", "finance", "privacy", "cloud"]
 AssetCriticality = Literal["standard", "high", "critical"]
 PiiRole = Literal["none", "controller", "processor", "both"]
+IsoRiskLevel = Literal["Çok Düşük", "Düşük", "Orta", "Yüksek", "Çok Yüksek"]
+
+ISO_RISK_LEVELS: tuple[IsoRiskLevel, ...] = (
+    "Çok Yüksek",
+    "Yüksek",
+    "Orta",
+    "Düşük",
+    "Çok Düşük",
+)
 
 ISO_27005_2022_METHODOLOGY = (
-    "ISO/IEC 27005:2022 (Madde 6.1–6.4, 7.2–7.4, 8.6.3 ve Ek A Tablo A.1–A.3, A.6) ile "
-    "ISO/IEC 27001:2022 (Madde 6.1.2–6.1.3) uyarınca 0–100 keyfi puanlama yerine doğrudan "
-    "5×5 Risk Matrisi uygulanır. Her zafiyet için Olasılık (1–5) ve Sonuç / Etki (1–5) "
-    "değerleri; sektör profili, varlık kritikliği ve mevcut koruyucu kontroller (TLS ve HTTP "
-    "güvenlik başlıkları) dikkate alınarak kalibre edilir. Matristen Risk Düzeyi (Çok Düşük–Çok "
-    "Yüksek), 3 renkli Kabul Kararı (Yeşil/Sarı/Kırmızı), önerilen ISO/IEC 27002:2022 kontrolü "
-    "sonrası Artık Risk (Residual Risk) ve Ek A Uygulanabilirlik Bildirgesi (SoA) üretilir. "
-    "Bilgilendirme (info) kayıtları ana matristen ayrı 1–5 Maruziyet ölçeğinde değerlendirilir."
+    "ISO/IEC 27005:2022 (Madde 6.1–6.5, 7.2–7.4, 8.2–8.6 ve Ek A Tablo A.1–A.3, A.6) ile "
+    "ISO/IEC 27001:2022 (Madde 6.1.2–6.1.3) uyarınca sistemde tek değerlendirme düzlemi olarak "
+    "5×5 ISO Risk Matrisi kullanılır. Her zafiyet için Olasılık (1–5, Tablo A.2) ve Sonuç / Etki "
+    "(1–5, Tablo A.1) değerleri; sektör profili, varlık kritikliği ve mevcut koruyucu kontroller "
+    "(TLS ve HTTP güvenlik başlıkları) dikkate alınarak belirlenir. Asimetrik Tablo A.3 matrisinden "
+    "Risk Düzeyi (Çok Düşük, Düşük, Orta, Yüksek, Çok Yüksek), Tablo A.6 uyarınca 3 renkli Kabul "
+    "Kararı (Yeşil/Sarı/Kırmızı), önerilen ISO/IEC 27002:2022 kontrolleri sonrası Artık Risk "
+    "(Residual Risk) ve Ek A Uygulanabilirlik Bildirgesi (SoA) üretilir. Bilgilendirme (info) "
+    "kayıtları ana 5×5 matrise dahil edilmeden ayrı 1–5 Maruziyet ölçeğinde değerlendirilir."
 )
 
 ASSET_CRITICALITY_META: dict[AssetCriticality, dict[str, Any]] = {
@@ -71,23 +80,6 @@ SECTOR_ISO_DEFAULTS: dict[SectorProfile, dict[str, str]] = {
         "pii_role": "none",
     },
 }
-
-
-def resolve_sector_context(
-    sector_profile: str | None,
-    *,
-    risk_owner: str | None = None,
-    asset_criticality: str | None = None,
-    pii_role: str | None = None,
-) -> tuple[SectorProfile, str, AssetCriticality, PiiRole]:
-    """Sektör profiline göre eksik ISO bağlam alanlarını backend'de otomatik doldurur."""
-    profile = normalize_sector_profile(sector_profile)
-    defaults = SECTOR_ISO_DEFAULTS[profile]
-
-    eff_owner = normalize_risk_owner(risk_owner or defaults["risk_owner"])
-    eff_crit = normalize_asset_criticality(asset_criticality or defaults["asset_criticality"])
-    eff_pii = normalize_pii_role(pii_role or defaults["pii_role"], profile)
-    return profile, eff_owner, eff_crit, eff_pii
 
 SECTOR_PROFILES: dict[SectorProfile, dict[str, Any]] = {
     "general": {
@@ -170,6 +162,7 @@ SECTOR_PROFILES: dict[SectorProfile, dict[str, Any]] = {
     },
 }
 
+# ISO/IEC 27005:2022 Ek A Tablo A.1 — Sonuç / Etki Ölçeği (Consequence)
 CONSEQUENCE_LABELS: dict[int, str] = {
     1: "1 - Önemsiz (Minor)",
     2: "2 - Belirgin (Significant)",
@@ -178,6 +171,7 @@ CONSEQUENCE_LABELS: dict[int, str] = {
     5: "5 - Yıkıcı (Catastrophic)",
 }
 
+# ISO/IEC 27005:2022 Ek A Tablo A.2 — Olasılık Ölçeği (Likelihood)
 LIKELIHOOD_LABELS: dict[int, str] = {
     1: "1 - Çok Düşük (Unlikely)",
     2: "2 - Düşük (Rather Unlikely)",
@@ -186,9 +180,17 @@ LIKELIHOOD_LABELS: dict[int, str] = {
     5: "5 - Neredeyse Kesin (Almost Certain)",
 }
 
+LIKELIHOOD_SHORT_LABELS: dict[int, str] = {
+    1: "Çok Düşük",
+    2: "Düşük",
+    3: "Olası",
+    4: "Yüksek",
+    5: "Neredeyse Kesin",
+}
+
 # ISO/IEC 27005:2022 Ek A Tablo A.3 — Asimetrik 5×5 Risk Matrisi
 # Satır: Olasılık (1..5), Sütun: Sonuç / Etki (1..5)
-ISO_27005_TABLE_A3: dict[int, dict[int, str]] = {
+ISO_27005_TABLE_A3: dict[int, dict[int, IsoRiskLevel]] = {
     1: {1: "Çok Düşük", 2: "Çok Düşük", 3: "Düşük", 4: "Düşük", 5: "Düşük"},
     2: {1: "Çok Düşük", 2: "Düşük", 3: "Düşük", 4: "Orta", 5: "Orta"},
     3: {1: "Düşük", 2: "Düşük", 3: "Orta", 4: "Yüksek", 5: "Yüksek"},
@@ -196,7 +198,7 @@ ISO_27005_TABLE_A3: dict[int, dict[int, str]] = {
     5: {1: "Orta", 2: "Yüksek", 3: "Yüksek", 4: "Çok Yüksek", 5: "Çok Yüksek"},
 }
 
-_MATRIX_LEVEL_RANK: dict[str, int] = {
+ISO_LEVEL_RANK: dict[IsoRiskLevel, int] = {
     "Çok Düşük": 1,
     "Düşük": 2,
     "Orta": 3,
@@ -204,14 +206,33 @@ _MATRIX_LEVEL_RANK: dict[str, int] = {
     "Çok Yüksek": 5,
 }
 
-_SEVERITY_DEFAULT_5X5: dict[str, tuple[int, int]] = {
-    # severity -> (default_likelihood_5, default_consequence_5)
+# Yalnızca dahili uyumluluk amaçlı (UI ve PDF doğrudan iso_matrix_level kullanır)
+_ISO_LEVEL_TO_INTERNAL_SEVERITY: dict[IsoRiskLevel, str] = {
+    "Çok Yüksek": "critical",
+    "Yüksek": "high",
+    "Orta": "medium",
+    "Düşük": "low",
+    "Çok Düşük": "low",
+}
+
+# ISO/IEC 27005 Ek A.2.5 senaryo kategorisine göre temel (Olasılık 1–5, Sonuç/Etki 1–5)
+# Ham tarayıcı ciddiyet etiketi eksik ("unknown") olsa dahi ISO senaryosundan deterministik puan üretir.
+_CATEGORY_BASE_5X5: dict[str, tuple[int, int]] = {
+    "vuln": (4, 4),
+    "auth": (3, 4),
+    "crypto": (3, 3),
+    "header": (3, 3),
+    "network": (2, 3),
+    "server_leak": (2, 2),
+    "cache": (2, 2),
+}
+
+# Ham teknik bulgu sinyali (yalnızca bilinen teknik şiddet ipuçlarını ISO tabanına yansıtır)
+_SIGNAL_OVERRIDE_5X5: dict[str, tuple[int, int]] = {
     "critical": (4, 5),
     "high": (4, 4),
     "medium": (3, 3),
     "low": (2, 2),
-    "unknown": (2, 2),
-    "info": (1, 1),
 }
 
 # Gerçek Kapsam Sınırları vs. Mezuniyet Projesi (Faz 2) Yol Haritası
@@ -399,6 +420,23 @@ def normalize_risk_owner(raw: str | None) -> str:
     return cleaned[:120] if cleaned else "Sistem Yöneticisi"
 
 
+def resolve_sector_context(
+    sector_profile: str | None,
+    *,
+    risk_owner: str | None = None,
+    asset_criticality: str | None = None,
+    pii_role: str | None = None,
+) -> tuple[SectorProfile, str, AssetCriticality, PiiRole]:
+    """Sektör profiline göre eksik ISO bağlam alanlarını backend'de otomatik doldurur."""
+    profile = normalize_sector_profile(sector_profile)
+    defaults = SECTOR_ISO_DEFAULTS[profile]
+
+    eff_owner = normalize_risk_owner(risk_owner or defaults["risk_owner"])
+    eff_crit = normalize_asset_criticality(asset_criticality or defaults["asset_criticality"])
+    eff_pii = normalize_pii_role(pii_role or defaults["pii_role"], profile)
+    return profile, eff_owner, eff_crit, eff_pii
+
+
 def list_sector_profiles() -> list[dict[str, Any]]:
     return [dict(v) for v in SECTOR_PROFILES.values()]
 
@@ -444,8 +482,15 @@ def classify_info_exposure(
     return "Düşük Maruziyet", scale
 
 
+def _base_iso_5x5_for_finding(category: str, raw_signal: str) -> tuple[int, int]:
+    """ISO/IEC 27005 Ek A.2.5 senaryo kategorisi ve teknik sinyale göre temel (Olasılık, Sonuç/Etki) döndürür."""
+    if raw_signal in _SIGNAL_OVERRIDE_5X5:
+        return _SIGNAL_OVERRIDE_5X5[raw_signal]
+    return _CATEGORY_BASE_5X5.get(category, (2, 2))
+
+
 def _acceptance_decision(
-    matrix_level: str,
+    matrix_level: IsoRiskLevel,
     profile: SectorProfile,
     category: str,
 ) -> tuple[str, Literal["green", "amber", "red"]]:
@@ -496,18 +541,6 @@ def _pii_principal_impact_note(
     return f"Düşük İlgili Kişi (PII Principal) Etkisi — Dolaylı altyapı parmak izi riski ({role_prefix})."
 
 
-def _matrix_level_to_overall_risk(
-    matrix_level: str,
-) -> Literal["Düşük", "Orta", "Yüksek", "Kritik"]:
-    if matrix_level == "Çok Yüksek":
-        return "Kritik"
-    if matrix_level == "Yüksek":
-        return "Yüksek"
-    if matrix_level == "Orta":
-        return "Orta"
-    return "Düşük"
-
-
 def _build_soa_entries(
     *,
     actionable_categories: dict[str, int],
@@ -538,7 +571,7 @@ def _build_soa_entries(
             "justification": (
                 f"{vuln_cnt} aktif uygulama/CVE zafiyeti tespit edildi; öncelikli giderim gerekir."
                 if vuln_cnt > 0
-                else "8 aşamalı teknik taramada bilinen kritik/aktif zafiyet saptanmadı."
+                else "8 aşamalı teknik taramada bilinen yüksek/kritik aktif zafiyet saptanmadı."
             ),
         },
         {
@@ -583,7 +616,7 @@ def _build_soa_entries(
             "justification": (
                 f"{net_cnt} açık port/ağ servisi bulgusu inceleme gerektirir."
                 if net_cnt > 0
-                else "Ağ ve port analizinde kritik maruziyet saptanmadı."
+                else "Ağ ve port analizinde yüksek maruziyet saptanmadı."
             ),
         },
         {
@@ -611,7 +644,7 @@ def _build_soa_entries(
             "justification": (
                 "CSP/başlık veya erişim kontrolü gereksinimlerinde sıkılaştırma ihtiyacı tespit edildi."
                 if (header_cnt > 0 or auth_cnt > 0)
-                else "Dış yüzey uygulama güvenliği kontrollerinde kritik uyumsuzluk görülmedi."
+                else "Dış yüzey uygulama güvenliği kontrollerinde önemli uyumsuzluk görülmedi."
             ),
         },
         {
@@ -678,20 +711,24 @@ def enrich_and_score_findings(
     sector_profile: str | None = "general",
     *,
     risk_owner: str | None = None,
-    asset_criticality: str | None = "standard",
+    asset_criticality: str | None = None,
     pii_role: str | None = None,
     security_headers: Sequence[Mapping[str, Any]] | None = None,
     tls_valid: bool | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """
-    Saf ISO/IEC 27005:2022 5×5 Matris Puanlama + Mevcut Kontrol Kalibrasyonu + Artık Risk + SoA.
-    - Eksenler: Olasılık (1–5) × Sonuç / Etki (1–5) = Risk Düzeyi (1–25, Tablo A.3) + Kabul Kararı (Tablo A.6).
-    - Bilgi (info) kayıtları ayrı 1–5 Maruziyet ölçeğinde değerlendirilir.
+    Tek Düzlem Saf ISO/IEC 27005:2022 Risk Motoru:
+    - Olasılık (1–5, Tablo A.2) × Sonuç / Etki (1–5, Tablo A.1) = Risk Düzeyi (Tablo A.3: Çok Düşük..Çok Yüksek)
+    - Kabul Kararı (Tablo A.6: Yeşil / Sarı / Kırmızı)
+    - Artık Risk (Md. 8.6.3) + Ek A SoA (ISO 27001 Md. 6.1.3 d)
+    - Bilgi (info) kayıtları ana matristen tamamen ayrı 1–5 Maruziyet ölçeğinde değerlendirilir.
     """
-    profile: SectorProfile = normalize_sector_profile(sector_profile)
-    criticality: AssetCriticality = normalize_asset_criticality(asset_criticality)
-    eff_pii_role: PiiRole = normalize_pii_role(pii_role, profile)
-    eff_risk_owner = normalize_risk_owner(risk_owner)
+    profile, eff_risk_owner, criticality, eff_pii_role = resolve_sector_context(
+        sector_profile,
+        risk_owner=risk_owner,
+        asset_criticality=asset_criticality,
+        pii_role=pii_role,
+    )
 
     meta = SECTOR_PROFILES[profile]
     crit_meta = ASSET_CRITICALITY_META[criticality]
@@ -726,13 +763,7 @@ def enrich_and_score_findings(
     enriched: list[dict[str, Any]] = []
     matrix_grid: list[list[int]] = [[0 for _ in range(5)] for _ in range(5)]
     residual_matrix_grid: list[list[int]] = [[0 for _ in range(5)] for _ in range(5)]
-    matrix_counts: dict[str, int] = {
-        "Çok Yüksek": 0,
-        "Yüksek": 0,
-        "Orta": 0,
-        "Düşük": 0,
-        "Çok Düşük": 0,
-    }
+    matrix_counts: dict[str, int] = {lvl: 0 for lvl in ISO_RISK_LEVELS}
     acceptance_counts: dict[str, int] = {"red": 0, "amber": 0, "green": 0}
     info_tier_counts: dict[str, int] = {
         "Yüksek Maruziyet": 0,
@@ -749,13 +780,13 @@ def enrich_and_score_findings(
     worst_score_25 = 0
     worst_likelihood = 0
     worst_consequence = 0
-    worst_matrix_level = "Çok Düşük"
+    worst_matrix_level: IsoRiskLevel = "Çok Düşük"
     worst_acceptance_color: Literal["green", "amber", "red"] = "green"
     worst_acceptance_decision = "Kabul Edilebilir (Aktif Zafiyet Yok)"
 
     worst_res_rank = 0
     worst_res_score_25 = 0
-    worst_res_matrix_level = "Çok Düşük"
+    worst_res_matrix_level: IsoRiskLevel = "Çok Düşük"
     worst_res_acc_color: Literal["green", "amber", "red"] = "green"
     worst_res_acc_decision = "Kabul Edilebilir"
 
@@ -768,7 +799,8 @@ def enrich_and_score_findings(
         desc = str(item.get("description", ""))
         loc = str(item.get("location", ""))
         owasp = str(item.get("owasp_category", ""))
-        sev = str(item.get("severity", "unknown")).strip().lower()
+        raw_sev = str(item.get("severity", "")).strip().lower()
+        is_info_flag = bool(item.get("is_informational")) or raw_sev in {"info", "bilgi"}
 
         category, iso_controls, patch_rule_id, custom_scope_note = classify_finding_context(
             title, desc, loc, owasp
@@ -796,20 +828,27 @@ def enrich_and_score_findings(
         item["patch_scope_note"] = patch_scope_note
         item["pii_principal_impact"] = pii_note
 
-        if sev in {"info", "bilgi"}:
+        if is_info_flag:
             info_count += 1
             tier, scale_5 = classify_info_exposure(title, desc, loc, info_boost=info_boost)
             max_info_scale_5 = max(max_info_scale_5, scale_5)
             info_tier_counts[tier] += 1
 
+            info_like = 1 if scale_5 <= 2 else 2
+            info_matrix_level: IsoRiskLevel = "Çok Düşük" if scale_5 <= 2 else "Düşük"
+
             item["is_informational"] = True
+            item["severity"] = "info"
             item["info_exposure_tier"] = tier
             item["info_exposure_scale_5"] = scale_5
             item["info_penalty"] = scale_5
-            item["iso_likelihood_5"] = 1 if scale_5 <= 2 else 2
+            item["iso_likelihood_5"] = info_like
             item["iso_consequence_5"] = scale_5
-            item["iso_risk_score_25"] = item["iso_likelihood_5"] * scale_5
-            item["iso_matrix_level"] = "Çok Düşük" if scale_5 <= 2 else "Düşük"
+            item["iso_likelihood_label"] = LIKELIHOOD_LABELS[info_like]
+            item["iso_consequence_label"] = CONSEQUENCE_LABELS[scale_5]
+            item["risk_likelihood"] = LIKELIHOOD_SHORT_LABELS[info_like]
+            item["iso_risk_score_25"] = info_like * scale_5
+            item["iso_matrix_level"] = info_matrix_level
             item["iso_acceptance_decision"] = f"Bilgilendirme — {tier} ({scale_5}/5)"
             item["iso_acceptance_color"] = (
                 "red" if scale_5 >= 4 else ("amber" if scale_5 == 3 else "green")
@@ -826,7 +865,7 @@ def enrich_and_score_findings(
         actionable_count += 1
         actionable_categories[category] = actionable_categories.get(category, 0) + 1
 
-        base_like, base_cons = _SEVERITY_DEFAULT_5X5.get(sev, (2, 2))
+        base_like, base_cons = _base_iso_5x5_for_finding(category, raw_sev)
         eff_cons = base_cons
         eff_like = base_like
 
@@ -849,15 +888,14 @@ def enrich_and_score_findings(
             eff_like = min(5, eff_like + 1)
 
         risk_25 = eff_like * eff_cons
-        matrix_level = ISO_27005_TABLE_A3[eff_like][eff_cons]
+        matrix_level: IsoRiskLevel = ISO_27005_TABLE_A3[eff_like][eff_cons]
         decision_label, decision_color = _acceptance_decision(matrix_level, profile, category)
 
-        # Artık Risk Hesabı (ISO 27005 Md. 3.1.17 & 8.6.3):
-        # Önerilen ISO 27002 kontrolü/yama uygulandıktan sonra kalan olasılık ve sonuç/etki
+        # Artık Risk Hesabı (ISO 27005 Md. 3.1.17 & 8.6.3)
         res_like = 1 if auto_patchable else max(1, eff_like - 2)
         res_cons = max(1, eff_cons - 1)
         res_25 = res_like * res_cons
-        res_level = ISO_27005_TABLE_A3[res_like][res_cons]
+        res_level: IsoRiskLevel = ISO_27005_TABLE_A3[res_like][res_cons]
         res_decision, res_color = _acceptance_decision(res_level, profile, category)
 
         matrix_grid[eff_like - 1][eff_cons - 1] += 1
@@ -865,7 +903,7 @@ def enrich_and_score_findings(
         matrix_counts[matrix_level] += 1
         acceptance_counts[decision_color] += 1
 
-        rank = _MATRIX_LEVEL_RANK[matrix_level]
+        rank = ISO_LEVEL_RANK[matrix_level]
         if (rank, risk_25, color_priority[decision_color]) > (
             worst_rank,
             worst_score_25,
@@ -879,7 +917,7 @@ def enrich_and_score_findings(
             worst_acceptance_color = decision_color
             worst_acceptance_decision = decision_label
 
-        res_rank = _MATRIX_LEVEL_RANK[res_level]
+        res_rank = ISO_LEVEL_RANK[res_level]
         if (res_rank, res_25, color_priority[res_color]) > (
             worst_res_rank,
             worst_res_score_25,
@@ -892,11 +930,16 @@ def enrich_and_score_findings(
             worst_res_acc_decision = res_decision
 
         item["is_informational"] = False
+        # Eski 'unknown' veya çelişkili ham etiketler tamamen silinir; tek kaynak ISO Risk Düzeyidir
+        item["severity"] = _ISO_LEVEL_TO_INTERNAL_SEVERITY[matrix_level]
         item["info_exposure_tier"] = None
         item["info_exposure_scale_5"] = 0
         item["info_penalty"] = 0
         item["iso_likelihood_5"] = eff_like
         item["iso_consequence_5"] = eff_cons
+        item["iso_likelihood_label"] = LIKELIHOOD_LABELS[eff_like]
+        item["iso_consequence_label"] = CONSEQUENCE_LABELS[eff_cons]
+        item["risk_likelihood"] = LIKELIHOOD_SHORT_LABELS[eff_like]
         item["iso_risk_score_25"] = risk_25
         item["iso_matrix_level"] = matrix_level
         item["iso_acceptance_decision"] = decision_label
@@ -909,9 +952,17 @@ def enrich_and_score_findings(
         item["residual_acceptance_color"] = res_color
         enriched.append(item)
 
-    overall_risk: Literal["Düşük", "Orta", "Yüksek", "Kritik"] = (
-        _matrix_level_to_overall_risk(worst_matrix_level) if actionable_count > 0 else "Düşük"
+    # ISO/IEC 27005:2022 Ek A Tablo A.3 öncelik sırasına göre sırala (en yüksek risk üstte, bilgi altta)
+    enriched.sort(
+        key=lambda x: (
+            1 if x.get("is_informational") else 0,
+            -ISO_LEVEL_RANK.get(x.get("iso_matrix_level", "Çok Düşük"), 1),
+            -int(x.get("iso_risk_score_25", 0)),
+            str(x.get("title", "")).lower(),
+        )
     )
+
+    overall_iso_level: IsoRiskLevel = worst_matrix_level if actionable_count > 0 else "Çok Düşük"
 
     if max_info_scale_5 >= 4:
         info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] = "Yüksek"
@@ -943,10 +994,10 @@ def enrich_and_score_findings(
         "iso_risk_score_25": worst_score_25,
         "iso_max_likelihood_5": worst_likelihood,
         "iso_max_consequence_5": worst_consequence,
-        "iso_matrix_level": worst_matrix_level,
+        "iso_matrix_level": overall_iso_level,
         "iso_acceptance_color": worst_acceptance_color,
         "iso_acceptance_decision": worst_acceptance_decision,
-        "iso_27005_risk_level": overall_risk,
+        "iso_27005_risk_level": overall_iso_level,
         # Artık Risk Özeti (ISO 27005 Md. 8.6.3)
         "residual_iso_risk_score_25": worst_res_score_25,
         "residual_iso_matrix_level": worst_res_matrix_level,

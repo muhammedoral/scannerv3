@@ -8,14 +8,15 @@ import { ObsidianBubbleWave } from "./components/ObsidianBubbleWave";
 
 import {
   exportBersezReportPdf,
+  ISO_RISK_LEVELS,
   type AssetCriticality,
+  type IsoRiskLevel,
   type PdfReportData,
   type PdfReportFinding,
   type PiiRole,
   type SectorProfile,
 } from "./pdfReport";
 
-type Severity = "critical" | "high" | "medium" | "low" | "info" | "unknown";
 type ReportTab = "findings" | "info" | "patch" | "infra";
 type ConfigType = "caddyfile" | "nginx" | "htaccess" | "vercel";
 
@@ -47,7 +48,7 @@ type ScanJob = {
 type EngineFinding = {
   finding_id: string;
   title: string;
-  severity: Severity;
+  severity: string;
   description: string;
   url: string | null;
   confidence: string | null;
@@ -66,8 +67,6 @@ type AIAnalysisFinding = PdfReportFinding & {
   business_continuity_impact?: string;
   risk_rationale?: string;
 };
-
-type SeverityDistribution = Record<Severity, number>;
 
 type ScanReport = Omit<PdfReportData, "engines" | "findings"> & {
   scan_mode: "public" | "external" | "lab";
@@ -187,37 +186,47 @@ const ENGINE_STATUS_DESC: Record<EngineResult["status"], string> = {
   timed_out: "Analiz aşaması zaman aşımına uğradı; sonraki aşamalarla devam edildi.",
 };
 
-const SEVERITY_LABELS: Severity[] = [
-  "critical",
-  "high",
-  "medium",
-  "low",
-  "unknown",
-  "info",
-];
-
-const SEVERITY_TR: Record<Severity, string> = {
-  critical: "Kritik",
-  high: "Yüksek",
-  medium: "Orta",
-  low: "Düşük",
-  unknown: "Belirsiz",
-  info: "Bilgi",
-};
-
-const SEVERITY_COLORS: Record<Severity, string> = {
-  critical: "#f43f5e",
-  high: "#fb923c",
-  medium: "#f59e0b",
-  low: "#10b981",
-  unknown: "#94a3b8",
-  info: "#38bdf8",
-};
-
 const ACTION_TYPE_TR: Record<ConfigRevision["action_type"], string> = {
   original: "v1 Orijinal Yedek",
   patched: "1-Satır Yama",
   rollback: "Eski Sürüme Dönüş",
+};
+
+// Tek Düzlem: ISO/IEC 27005:2022 Tablo A.3 Risk Düzeyi Renkleri
+const ISO_LEVEL_DARK_STYLES: Record<
+  IsoRiskLevel,
+  { bar: string; bg: string; border: string; color: string }
+> = {
+  "Çok Yüksek": {
+    bar: "#f43f5e",
+    bg: "rgba(244, 63, 94, 0.22)",
+    border: "rgba(244, 63, 94, 0.55)",
+    color: "#fda4af",
+  },
+  Yüksek: {
+    bar: "#fb923c",
+    bg: "rgba(249, 115, 22, 0.22)",
+    border: "rgba(249, 115, 22, 0.52)",
+    color: "#fdba74",
+  },
+  Orta: {
+    bar: "#f59e0b",
+    bg: "rgba(245, 158, 11, 0.2)",
+    border: "rgba(245, 158, 11, 0.5)",
+    color: "#fde68a",
+  },
+  Düşük: {
+    bar: "#22c55e",
+    bg: "rgba(34, 197, 94, 0.18)",
+    border: "rgba(34, 197, 94, 0.45)",
+    color: "#86efac",
+  },
+  "Çok Düşük": {
+    bar: "#10b981",
+    bg: "rgba(16, 185, 129, 0.14)",
+    border: "rgba(16, 185, 129, 0.4)",
+    color: "#6ee7b7",
+  },
 };
 
 const ACCEPTANCE_STYLES: Record<
@@ -251,7 +260,7 @@ const SOA_DARK_STYLES: Record<string, { bg: string; color: string }> = {
   "Kapsam Dışı": { bg: "rgba(148, 163, 184, 0.15)", color: "#cbd5e1" },
 };
 
-const ISO_TABLE_A3: Record<number, Record<number, string>> = {
+const ISO_TABLE_A3: Record<number, Record<number, IsoRiskLevel>> = {
   1: { 1: "Çok Düşük", 2: "Çok Düşük", 3: "Düşük", 4: "Düşük", 5: "Düşük" },
   2: { 1: "Çok Düşük", 2: "Düşük", 3: "Düşük", 4: "Orta", 5: "Orta" },
   3: { 1: "Düşük", 2: "Düşük", 3: "Orta", 4: "Yüksek", 5: "Yüksek" },
@@ -259,7 +268,7 @@ const ISO_TABLE_A3: Record<number, Record<number, string>> = {
   5: { 1: "Orta", 2: "Yüksek", 3: "Yüksek", 4: "Çok Yüksek", 5: "Çok Yüksek" },
 };
 
-const MATRIX_DARK_CELL: Record<string, { bg: string; color: string }> = {
+const MATRIX_DARK_CELL: Record<IsoRiskLevel, { bg: string; color: string }> = {
   "Çok Düşük": { bg: "rgba(16, 185, 129, 0.14)", color: "#6ee7b7" },
   Düşük: { bg: "rgba(34, 197, 94, 0.22)", color: "#86efac" },
   Orta: { bg: "rgba(245, 158, 11, 0.24)", color: "#fde68a" },
@@ -267,15 +276,39 @@ const MATRIX_DARK_CELL: Record<string, { bg: string; color: string }> = {
   "Çok Yüksek": { bg: "rgba(244, 63, 94, 0.34)", color: "#fda4af" },
 };
 
-function getSeverityDistribution(report: ScanReport): SeverityDistribution {
-  if (report.severity_distribution) return report.severity_distribution;
-  return report.findings.reduce<SeverityDistribution>(
-    (counts, finding) => {
-      counts[finding.severity] += 1;
-      return counts;
-    },
-    { critical: 0, high: 0, medium: 0, low: 0, info: 0, unknown: 0 },
-  );
+function isInfoFinding(f: AIAnalysisFinding): boolean {
+  return Boolean(f.is_informational) || f.severity === "info";
+}
+
+function resolveIsoLevel(f: AIAnalysisFinding): IsoRiskLevel {
+  if (f.iso_matrix_level && f.iso_matrix_level in ISO_LEVEL_DARK_STYLES) {
+    return f.iso_matrix_level as IsoRiskLevel;
+  }
+  const l = Math.max(1, Math.min(5, f.iso_likelihood_5 ?? 2));
+  const c = Math.max(1, Math.min(5, f.iso_consequence_5 ?? 2));
+  return ISO_TABLE_A3[l][c];
+}
+
+function getIsoLevelDistribution(report: ScanReport): Record<IsoRiskLevel, number> {
+  const counts: Record<IsoRiskLevel, number> = {
+    "Çok Yüksek": 0,
+    Yüksek: 0,
+    Orta: 0,
+    Düşük: 0,
+    "Çok Düşük": 0,
+  };
+  const fromSummary = report.iso_matrix_summary?.matrix_counts;
+  if (fromSummary) {
+    for (const lvl of ISO_RISK_LEVELS) {
+      counts[lvl] = Number(fromSummary[lvl] ?? 0);
+    }
+    return counts;
+  }
+  for (const f of report.findings) {
+    if (isInfoFinding(f)) continue;
+    counts[resolveIsoLevel(f)] += 1;
+  }
+  return counts;
 }
 
 function getOwaspDistribution(report: ScanReport): [string, number][] {
@@ -283,6 +316,7 @@ function getOwaspDistribution(report: ScanReport): [string, number][] {
     report.owasp_distribution && Object.keys(report.owasp_distribution).length > 0
       ? report.owasp_distribution
       : report.findings.reduce<Record<string, number>>((acc, f) => {
+          if (isInfoFinding(f)) return acc;
           const k = f.owasp_category || "N/A";
           acc[k] = (acc[k] ?? 0) + 1;
           return acc;
@@ -299,7 +333,7 @@ function getMatrixGrid(report: ScanReport, mode: "current" | "residual"): number
 
   const grid = Array.from({ length: 5 }, () => [0, 0, 0, 0, 0]);
   for (const f of report.findings) {
-    if (f.severity === "info") continue;
+    if (isInfoFinding(f)) continue;
     const rawL = mode === "residual" ? (f.residual_likelihood_5 ?? 1) : (f.iso_likelihood_5 ?? 2);
     const rawC = mode === "residual" ? (f.residual_consequence_5 ?? 1) : (f.iso_consequence_5 ?? 2);
     const l = Math.max(1, Math.min(5, rawL));
@@ -375,20 +409,25 @@ async function request<T>(
 
 function formatReportText(report: ScanReport): string {
   const date = new Date(report.checked_at).toLocaleString("tr-TR");
-  const dist = getSeverityDistribution(report);
+  const isoDist = getIsoLevelDistribution(report);
+  const infoCount = report.findings.filter((f) => isInfoFinding(f)).length;
   const findingsText = report.findings.length
     ? report.findings
-        .map(
-          (f, i) =>
-            `${i + 1}. ${f.title} [${SEVERITY_TR[f.severity]}]\n` +
-            `   Mevcut Risk (ISO 5x5): ${f.iso_risk_score_25 ?? "-"}/25 (${f.iso_matrix_level ?? "-"}) -> Artık Risk: ${f.residual_risk_score_25 ?? "-"}/25 (${f.residual_matrix_level ?? "-"})\n` +
+        .map((f, i) => {
+          const tag = isInfoFinding(f)
+            ? `Bilgi · ${f.info_exposure_scale_5 ?? 1}/5`
+            : `ISO 27005: ${resolveIsoLevel(f)} (${f.iso_risk_score_25 ?? "-"}/25)`;
+          return (
+            `${i + 1}. ${f.title} [${tag}]\n` +
+            `   Mevcut Risk (ISO 5x5): O${f.iso_likelihood_5 ?? "-"}xE${f.iso_consequence_5 ?? "-"} = ${f.iso_risk_score_25 ?? "-"}/25 (${f.iso_matrix_level ?? "-"}) -> Artık Risk: ${f.residual_risk_score_25 ?? "-"}/25 (${f.residual_matrix_level ?? "-"})\n` +
             `   Kabul Kararı: ${f.iso_acceptance_decision ?? "-"}\n` +
             `   ISO Kontrolleri: ${[...(f.iso_controls ?? []), ...(f.sector_controls ?? [])].join(", ") || "-"}\n` +
             `   OWASP: ${f.owasp_category} | Konum: ${f.location}\n` +
             `   Tehdit: ${f.threat_scenario}\n` +
             `   Sonuç / Etki: ${f.impact}\n` +
-            `   Çözüm Kodu:\n${f.remediation_code}\n`,
-        )
+            `   Çözüm Kodu:\n${f.remediation_code}\n`
+          );
+        })
         .join("\n")
     : "Raporlanan bulgu yok.";
 
@@ -399,8 +438,8 @@ function formatReportText(report: ScanReport): string {
     `Tarih: ${date}`,
     `Mevcut Risk (ISO/IEC 27005:2022 5x5): ${report.iso_risk_score_25 ?? 0}/25 (${report.iso_matrix_level ?? "Çok Düşük"}) — ${report.iso_acceptance_decision ?? "Kabul Edilebilir"}`,
     `Kontrol Sonrası Artık Risk: ${report.residual_iso_risk_score_25 ?? 0}/25 (${report.residual_iso_matrix_level ?? "Çok Düşük"})`,
-    `Bilgi & Maruziyet Ölçeği (Ayrı 1–5): ${report.info_exposure_scale_5 ?? 0}/5 (${report.info_exposure_level ?? "Düşük"} Maruziyet)`,
-    `Dağılım: Kritik ${dist.critical} | Yüksek ${dist.high} | Orta ${dist.medium} | Düşük ${dist.low} | Belirsiz ${dist.unknown} | Bilgi ${dist.info}`,
+    `ISO 27005 Dağılımı: Çok Yüksek ${isoDist["Çok Yüksek"]} | Yüksek ${isoDist.Yüksek} | Orta ${isoDist.Orta} | Düşük ${isoDist.Düşük} | Çok Düşük ${isoDist["Çok Düşük"]}`,
+    `Bilgi & Maruziyet Ölçeği (Ayrı 1–5): ${report.info_exposure_scale_5 ?? 0}/5 (${report.info_exposure_level ?? "Düşük"} Maruziyet · ${infoCount} kayıt)`,
     "",
     "YÖNETİCİ ÖZETİ",
     report.executive_summary ?? "Özet mevcut değil.",
@@ -481,7 +520,7 @@ export default function App() {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<ReportTab>("findings");
   const [matrixMode, setMatrixMode] = useState<"current" | "residual">("current");
-  const [severityFilter, setSeverityFilter] = useState<Severity | "all">("all");
+  const [riskLevelFilter, setRiskLevelFilter] = useState<IsoRiskLevel | "all">("all");
   const [openFindings, setOpenFindings] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -490,8 +529,8 @@ export default function App() {
   const [workspace, setWorkspace] = useState<ConfigWorkspace | null>(null);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const [workspaceNotice, setWorkspaceNotice] = useState("");
-  const [configFilename, setConfigFilename] = useState("Caddyfile");
-  const [configType, setConfigType] = useState<ConfigType>("caddyfile");
+  const [configFilename, setConfigFilename] = useState("nginx.conf");
+  const [configType, setConfigType] = useState<ConfigType>("nginx");
   const [configContent, setConfigContent] = useState("");
   const [selectedRuleIds, setSelectedRuleIds] = useState<string[]>([]);
   const [activeRevisionId, setActiveRevisionId] = useState<string | null>(null);
@@ -668,9 +707,9 @@ export default function App() {
         setReport(loaded);
         setActiveTab("findings");
         setMatrixMode("current");
-        setSeverityFilter("all");
+        setRiskLevelFilter("all");
         const initialOpen: Record<string, boolean> = {};
-        const firstAct = loaded.findings.find((f) => f.severity !== "info");
+        const firstAct = loaded.findings.find((f) => !isInfoFinding(f));
         if (firstAct) {
           initialOpen[`${loaded.scan_id}-${firstAct.source_tool}-0`] = true;
         }
@@ -854,7 +893,7 @@ export default function App() {
           method: "POST",
           headers: { "X-Domain-Key": ownerKey },
           body: JSON.stringify({
-            filename: configFilename.trim() || "Caddyfile",
+            filename: configFilename.trim() || "nginx.conf",
             config_type: configType,
             content: configContent,
           }),
@@ -1173,22 +1212,22 @@ export default function App() {
   }
 
   /* ================== ANA PLATFORM ================== */
-  const distribution = report ? getSeverityDistribution(report) : null;
+  const isoDist = report ? getIsoLevelDistribution(report) : null;
   const owaspEntries = report ? getOwaspDistribution(report) : [];
   const maxOwasp = Math.max(1, ...owaspEntries.map(([, v]) => v));
   const activeMatrixGrid = report ? getMatrixGrid(report, matrixMode) : [];
 
   const actionableFindings = report
-    ? report.findings.filter((f) => f.severity !== "info")
+    ? report.findings.filter((f) => !isInfoFinding(f))
     : [];
   const infoFindings = report
-    ? report.findings.filter((f) => f.severity === "info")
+    ? report.findings.filter((f) => isInfoFinding(f))
     : [];
 
   const filteredActionable =
-    severityFilter === "all"
+    riskLevelFilter === "all"
       ? actionableFindings
-      : actionableFindings.filter((f) => f.severity === severityFilter);
+      : actionableFindings.filter((f) => resolveIsoLevel(f) === riskLevelFilter);
 
   const activeRevision =
     workspace?.revisions.find((r) => r.id === activeRevisionId) ??
@@ -1209,6 +1248,8 @@ export default function App() {
 
   function renderFindingCard(finding: AIAnalysisFinding, key: string, isInfoView: boolean) {
     const isOpen = Boolean(openFindings[key]);
+    const isoLevel = resolveIsoLevel(finding);
+    const levelStyle = ISO_LEVEL_DARK_STYLES[isoLevel];
     const accColor = finding.iso_acceptance_color ?? (isInfoView ? "green" : "amber");
     const accStyle = ACCEPTANCE_STYLES[accColor] ?? ACCEPTANCE_STYLES.amber;
     const controls = [...(finding.iso_controls ?? []), ...(finding.sector_controls ?? [])];
@@ -1220,16 +1261,39 @@ export default function App() {
     const res25 = finding.residual_risk_score_25 ?? resL * resC;
     const s5 = finding.info_exposure_scale_5 ?? finding.info_penalty ?? 1;
 
+    const borderAccent = isInfoView ? "#38bdf8" : levelStyle.bar;
+    const pillStyle = isInfoView
+      ? {
+          background: "rgba(56, 189, 248, 0.16)",
+          border: "1px solid rgba(56, 189, 248, 0.45)",
+          color: "#7dd3fc",
+        }
+      : {
+          background: levelStyle.bg,
+          border: `1px solid ${levelStyle.border}`,
+          color: levelStyle.color,
+        };
+
     return (
-      <article className={`finding-row sev-line-${finding.severity}`} key={key}>
+      <article
+        className="finding-row"
+        key={key}
+        style={{ borderLeft: `3px solid ${borderAccent}` }}
+      >
         <button
           className="finding-trigger"
           onClick={() => toggleFinding(key)}
           type="button"
         >
           <div className="finding-head-left">
-            <span className={`sev-pill s-${finding.severity}`}>
-              {SEVERITY_TR[finding.severity]}
+            <span
+              className="sev-pill"
+              style={{
+                ...pillStyle,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {isInfoView ? `Bilgi · ${s5}/5` : isoLevel}
             </span>
             <div>
               <h4>{finding.title}</h4>
@@ -1330,7 +1394,13 @@ export default function App() {
               {!isInfoView ? (
                 <>
                   <span>
-                    Olasılık × Sonuç/Etki: <b>O{l5}×E{c5} = {r25}/25 ({finding.iso_matrix_level ?? "-"})</b>
+                    Olasılık: <b>{finding.iso_likelihood_label ?? `O${l5}`}</b>
+                  </span>
+                  <span>
+                    Sonuç / Etki: <b>{finding.iso_consequence_label ?? `E${c5}`}</b>
+                  </span>
+                  <span>
+                    Risk Düzeyi: <b>{r25}/25 ({isoLevel})</b>
                   </span>
                   <span>
                     Artık Risk: <b>O{resL}×E{resC} = {res25}/25 ({finding.residual_matrix_level ?? "Çok Düşük"})</b>
@@ -1568,8 +1638,8 @@ export default function App() {
                 <span className="kicker">01 · ISO/IEC 27005:2022 5×5 MATRİS &amp; ARTIK RİSK</span>
                 <h3>Olasılık × Sonuç / Etki = Risk Düzeyi</h3>
                 <p>
-                  Keyfi 0–100 puanı yerine doğrudan ISO/IEC 27005 Tablo A.3 5×5 matrisi,
-                  Risk Sahibi, Varlık Kritikliği, Artık Risk hesabı ve Ek A Uygulanabilirlik
+                  Tek puanlama düzlemi olarak ISO/IEC 27005 Tablo A.3 5×5 matrisi (Çok Düşük – Çok
+                  Yüksek), Tablo A.6 kabul kararı, Artık Risk hesabı ve Ek A Uygulanabilirlik
                   Bildirgesi (SoA) otomatik üretilir.
                 </p>
               </div>
@@ -1580,8 +1650,8 @@ export default function App() {
                 <span className="kicker">02 · AYRI 1–5 BİLGİ MARUZİYETİ</span>
                 <h3>Zafiyet ve Bilgi Ayrımı</h3>
                 <p>
-                  Bilgilendirme kayıtları ana 5×5 zafiyet matrisine karıştırılmadan kendi
-                  1–5 maruziyet ölçeğinde ayrı değerlendirilir.
+                  Bilgilendirme kayıtları ana 5×5 zafiyet matrisine karıştırılmadan kendi 1–5
+                  maruziyet ölçeğinde ayrı değerlendirilir.
                 </p>
               </div>
             </article>
@@ -1807,7 +1877,7 @@ export default function App() {
         )}
 
         {/* ================== 2 SÜTUNLU WEB PANELİ ================== */}
-        {report && distribution && (
+        {report && isoDist && (
           <section aria-live="polite" style={{ width: "100%" }}>
             {error && (
               <p className="alert-line" role="alert" style={{ marginBottom: 12 }}>
@@ -1816,7 +1886,7 @@ export default function App() {
             )}
 
             <div className="bersez-dashboard-grid">
-              {/* ============ SOL SÜTUN: İNDİRME + 5×5 ISO MATRİS (MEVCUT/ARTIK) + 1–5 BİLGİ + GRAFİKLER ============ */}
+              {/* ============ SOL SÜTUN: İNDİRME + 5×5 ISO MATRİS + 1–5 BİLGİ + ISO GRAFİKLERİ ============ */}
               <aside className="bersez-left-rail">
                 {/* 1. Hedef & Bağlam + PDF/TXT/ZIP İndirme */}
                 <div className="bersez-rail-card">
@@ -2032,7 +2102,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* 5×5 Görsel Matris Tablosu: Olasılık (O1–O5) × Sonuç / Etki (E1–E5) */}
                   <table
                     style={{
                       width: "100%",
@@ -2166,18 +2235,18 @@ export default function App() {
                   )}
                 </div>
 
-                {/* 4. Dağılım Grafikleri (Ciddiyet + OWASP) */}
+                {/* 4. Saf ISO/IEC 27005 Risk Düzeyi & OWASP Dağılımı */}
                 <div className="bersez-rail-card">
                   <span className="kicker" style={{ display: "block", marginBottom: 8 }}>
-                    CİDDİYET DAĞILIMI
+                    ISO 27005 RİSK DÜZEYİ DAĞILIMI
                   </span>
-                  {SEVERITY_LABELS.map((sev) => {
-                    const val = distribution[sev] ?? 0;
-                    const maxVal = Math.max(1, ...SEVERITY_LABELS.map((s) => distribution[s] ?? 0));
-                    const pct = val > 0 ? Math.max(10, Math.round((val / maxVal) * 100)) : 0;
+                  {ISO_RISK_LEVELS.map((lvl) => {
+                    const val = isoDist[lvl] ?? 0;
+                    const maxVal = Math.max(1, ...ISO_RISK_LEVELS.map((k) => isoDist[k] ?? 0));
+                    const pct = val > 0 ? Math.max(12, Math.round((val / maxVal) * 100)) : 0;
                     return (
                       <div
-                        key={sev}
+                        key={lvl}
                         style={{
                           display: "flex",
                           alignItems: "center",
@@ -2186,7 +2255,7 @@ export default function App() {
                           fontSize: 11.5,
                         }}
                       >
-                        <span style={{ width: 58, color: "#cbd5e1" }}>{SEVERITY_TR[sev]}</span>
+                        <span style={{ width: 72, color: "#cbd5e1" }}>{lvl}</span>
                         <div
                           style={{
                             flex: 1,
@@ -2200,7 +2269,7 @@ export default function App() {
                             style={{
                               width: `${pct}%`,
                               height: "100%",
-                              background: SEVERITY_COLORS[sev],
+                              background: ISO_LEVEL_DARK_STYLES[lvl].bar,
                             }}
                           />
                         </div>
@@ -2221,41 +2290,47 @@ export default function App() {
                     <span className="kicker" style={{ display: "block", marginBottom: 8 }}>
                       OWASP TOP 10 (2021)
                     </span>
-                    {owaspEntries.slice(0, 5).map(([cat, count]) => (
-                      <div key={cat} style={{ marginBottom: 6 }}>
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            fontSize: 10.5,
-                            color: "#cbd5e1",
-                            marginBottom: 2,
-                            gap: 6,
-                          }}
-                        >
-                          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {cat}
-                          </span>
-                          <strong style={{ color: "#f8fafc" }}>{count}</strong>
-                        </div>
-                        <div
-                          style={{
-                            height: 5,
-                            borderRadius: 4,
-                            background: "rgba(255,255,255,0.08)",
-                            overflow: "hidden",
-                          }}
-                        >
+                    {owaspEntries.length > 0 ? (
+                      owaspEntries.slice(0, 5).map(([cat, count]) => (
+                        <div key={cat} style={{ marginBottom: 6 }}>
                           <div
                             style={{
-                              width: `${Math.max(10, Math.round((count / maxOwasp) * 100))}%`,
-                              height: "100%",
-                              background: "#38bdf8",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              fontSize: 10.5,
+                              color: "#cbd5e1",
+                              marginBottom: 2,
+                              gap: 6,
                             }}
-                          />
+                          >
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                              {cat}
+                            </span>
+                            <strong style={{ color: "#f8fafc" }}>{count}</strong>
+                          </div>
+                          <div
+                            style={{
+                              height: 5,
+                              borderRadius: 4,
+                              background: "rgba(255,255,255,0.08)",
+                              overflow: "hidden",
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: `${Math.max(10, Math.round((count / maxOwasp) * 100))}%`,
+                                height: "100%",
+                                background: "#38bdf8",
+                              }}
+                            />
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ))
+                    ) : (
+                      <p style={{ fontSize: 11, color: "#64748b", margin: 0 }}>
+                        Aktif zafiyet OWASP eşleşmesi yok.
+                      </p>
+                    )}
                   </div>
                 </div>
               </aside>
@@ -2297,7 +2372,7 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* SEKME 1: ZAFİYETLER (ISO/IEC 27005 RİSK DEĞERLENDİRMESİ) */}
+                {/* SEKME 1: ZAFİYETLER (SAF ISO/IEC 27005 RİSK DEĞERLENDİRMESİ) */}
                 {activeTab === "findings" && (
                   <section className="tab-pane" style={{ marginTop: 0 }}>
                     {report.executive_summary && (
@@ -2326,26 +2401,25 @@ export default function App() {
 
                       <div className="pill-filters">
                         <button
-                          className={severityFilter === "all" ? "p-filter active" : "p-filter"}
-                          onClick={() => setSeverityFilter("all")}
+                          className={riskLevelFilter === "all" ? "p-filter active" : "p-filter"}
+                          onClick={() => setRiskLevelFilter("all")}
                           type="button"
                         >
                           Tümü ({actionableFindings.length})
                         </button>
-                        {(["critical", "high", "medium", "low", "unknown"] as Severity[]).map(
-                          (sev) =>
-                            distribution[sev] > 0 ? (
-                              <button
-                                className={
-                                  severityFilter === sev ? "p-filter active" : "p-filter"
-                                }
-                                key={sev}
-                                onClick={() => setSeverityFilter(sev)}
-                                type="button"
-                              >
-                                {SEVERITY_TR[sev]} ({distribution[sev]})
-                              </button>
-                            ) : null,
+                        {ISO_RISK_LEVELS.map((lvl) =>
+                          isoDist[lvl] > 0 ? (
+                            <button
+                              className={
+                                riskLevelFilter === lvl ? "p-filter active" : "p-filter"
+                              }
+                              key={lvl}
+                              onClick={() => setRiskLevelFilter(lvl)}
+                              type="button"
+                            >
+                              {lvl} ({isoDist[lvl]})
+                            </button>
+                          ) : null,
                         )}
                       </div>
                     </div>
@@ -2361,7 +2435,7 @@ export default function App() {
                         )
                       ) : (
                         <p className="muted-note">
-                          Bu kategoride eylem gerektiren zafiyet bulunamadı.
+                          Bu ISO risk düzeyinde aktif zafiyet bulunamadı.
                         </p>
                       )}
                     </div>
@@ -2416,7 +2490,7 @@ export default function App() {
                       <p>
                         Bu panel <strong>her hatayı değil</strong>, yalnızca canlı siteyi bozmayacak{" "}
                         <strong>7 basit tek-satırlık HTTP başlığı ekleme/çıkarma kuralını</strong>{" "}
-                        uygular (<code>Caddyfile, nginx.conf, .htaccess, vercel.json</code>). CSP,
+                        uygular (<code>nginx.conf, Caddyfile, .htaccess, vercel.json</code>). CSP,
                         COEP/COOP/CORP, Cache-Control, TLS, SSH ve uygulama kodu bilinçli olarak
                         manuel geliştirici kapsamındadır. Orijinal dosya <strong>v1</strong> olarak
                         yedeklenir; beğenmezseniz tek tıkla eski dosyaya dönebilirsiniz.
@@ -2481,8 +2555,8 @@ export default function App() {
                             }}
                             value={configType}
                           >
-                            <option value="caddyfile">Caddyfile</option>
                             <option value="nginx">nginx.conf</option>
+                            <option value="caddyfile">Caddyfile</option>
                             <option value="htaccess">.htaccess</option>
                             <option value="vercel">vercel.json</option>
                           </select>
@@ -2506,7 +2580,7 @@ export default function App() {
 
                         <textarea
                           onChange={(e) => setConfigContent(e.target.value)}
-                          placeholder={"Mevcut Caddyfile, nginx.conf, .htaccess veya vercel.json içeriğini buraya yapıştırın..."}
+                          placeholder={"Mevcut nginx.conf, Caddyfile, .htaccess veya vercel.json içeriğini buraya yapıştırın..."}
                           rows={8}
                           style={{
                             width: "100%",

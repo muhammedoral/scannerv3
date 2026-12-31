@@ -27,10 +27,7 @@ from app.gemini_analysis import (
 )
 from app.iso_scoring import (
     enrich_and_score_findings,
-    normalize_asset_criticality,
-    normalize_pii_role,
-    normalize_risk_owner,
-    normalize_sector_profile,
+    resolve_sector_context,
 )
 from app.models import Scan, ScanReport, utc_now
 from app.notifier import send_scan_notification
@@ -44,7 +41,7 @@ from app.worker import celery_app
 
 logger = logging.getLogger(__name__)
 
-_SEVERITY_RANK: dict[str, int] = {
+_RAW_SIGNAL_RANK: dict[str, int] = {
     "info": 0,
     "unknown": 1,
     "low": 1,
@@ -121,9 +118,9 @@ def _build_deduped_fallback(
     reason: str,
     *,
     sector_profile: str = "general",
-    risk_owner: str = "Sistem Yöneticisi",
-    asset_criticality: str = "standard",
-    pii_role: str = "none",
+    risk_owner: str | None = None,
+    asset_criticality: str | None = None,
+    pii_role: str | None = None,
     security_headers: list[dict[str, object]] | None = None,
     tls_valid: bool | None = None,
 ) -> dict[str, object]:
@@ -131,7 +128,7 @@ def _build_deduped_fallback(
     for eng in sorted(engine_results, key=lambda e: e.tool_name):
         sorted_findings = sorted(
             eng.findings,
-            key=lambda f: (-_SEVERITY_RANK.get(f.severity, 1), f.finding_id, f.title),
+            key=lambda f: (-_RAW_SIGNAL_RANK.get(f.severity, 1), f.finding_id, f.title),
         )
         for f in sorted_findings:
             if is_known_false_positive(f):
@@ -142,6 +139,7 @@ def _build_deduped_fallback(
                 f.evidence,
             )
             eff_sev = f.severity
+            is_info = eff_sev == "info"
             safe_desc = mask_tool_names(f.description)
             if key in seen:
                 desc = str(seen[key]["description"])
@@ -149,38 +147,34 @@ def _build_deduped_fallback(
                 if note not in desc:
                     seen[key]["description"] = f"{desc} ({note})"
                 prev_sev = str(seen[key]["severity"])
-                if _SEVERITY_RANK.get(eff_sev, 1) > _SEVERITY_RANK.get(prev_sev, 1):
+                if _RAW_SIGNAL_RANK.get(eff_sev, 1) > _RAW_SIGNAL_RANK.get(prev_sev, 1):
                     seen[key]["severity"] = eff_sev
+                    seen[key]["is_informational"] = eff_sev == "info"
                 continue
 
             seen[key] = {
                 "title": tr_title or mask_tool_names(f.title),
                 "severity": eff_sev,
-                "owasp_category": "N/A" if eff_sev == "info" else "A05:2021 - Security Misconfiguration",
+                "is_informational": is_info,
+                "owasp_category": "N/A" if is_info else "A05:2021 - Security Misconfiguration",
                 "source_tool": eng.tool_name,
                 "location": f.url or target_url,
                 "threat_scenario": safe_desc,
                 "impact": safe_desc,
-                "risk_likelihood": "Düşük" if eff_sev in {"info", "low", "unknown"} else "Orta",
-                "confidentiality_impact": "Yok" if eff_sev == "info" else ("Düşük" if eff_sev == "low" else "Orta"),
-                "integrity_impact": "Yok" if eff_sev == "info" else ("Düşük" if eff_sev == "low" else "Orta"),
+                "risk_likelihood": "Çok Düşük" if is_info else "Olası",
+                "confidentiality_impact": "Yok" if is_info else "Düşük",
+                "integrity_impact": "Yok" if is_info else "Düşük",
                 "availability_impact": "Yok",
                 "business_continuity_impact": "İnceleme gerektirir.",
                 "risk_rationale": safe_desc,
-                "risk_treatment": "Kabul" if eff_sev == "info" else "Azaltma",
+                "risk_treatment": "Kabul" if is_info else "Azaltma",
                 "description": safe_desc,
                 "short_term_actions": ["İlgili bulguyu doğrulayıp yapılandırmayı gözden geçirin."],
                 "long_term_actions": ["Düzenli güvenlik taraması ve yama yönetimi uygulayın."],
                 "remediation_code": "# İlgili servis veya uygulama yapılandırmasını güncelleyin.",
             }
 
-    items = sorted(
-        seen.values(),
-        key=lambda item: (
-            -_SEVERITY_RANK.get(str(item["severity"]), 1),
-            str(item["title"]).lower(),
-        ),
-    )[:40]
+    items = list(seen.values())[:40]
     enriched_items, iso_summary = enrich_and_score_findings(
         items,
         sector_profile=sector_profile,
@@ -217,10 +211,12 @@ def prepare_scan(
             return
 
         recipient = scan.notify_email
-        sector_profile = normalize_sector_profile(getattr(scan, "sector_profile", "general"))
-        risk_owner = normalize_risk_owner(getattr(scan, "risk_owner", None))
-        asset_criticality = normalize_asset_criticality(getattr(scan, "asset_criticality", "standard"))
-        pii_role = normalize_pii_role(getattr(scan, "pii_role", "none"), sector_profile)
+        sector_profile, risk_owner, asset_criticality, pii_role = resolve_sector_context(
+            getattr(scan, "sector_profile", "general"),
+            risk_owner=getattr(scan, "risk_owner", None),
+            asset_criticality=getattr(scan, "asset_criticality", None),
+            pii_role=getattr(scan, "pii_role", None),
+        )
 
         scan.status = "running"
         scan.progress = 5
@@ -368,7 +364,7 @@ def prepare_scan(
             scan.updated_at = utc_now()
             session.commit()
 
-            raw_risk = report.get("iso_27005_risk_level")
+            raw_risk = report.get("iso_matrix_level")
             risk_val = raw_risk if isinstance(raw_risk, str) else None
             raw_summary = report.get("executive_summary")
             summary_val = raw_summary if isinstance(raw_summary, str) else None
