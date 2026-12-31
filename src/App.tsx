@@ -154,19 +154,6 @@ const SECTOR_OPTIONS: {
   },
 ];
 
-const CRITICALITY_OPTIONS: { id: AssetCriticality; label: string }[] = [
-  { id: "standard", label: "Standart İş Varlığı" },
-  { id: "high", label: "Yüksek Kritik Varlık (+1 Çekirdek Etki)" },
-  { id: "critical", label: "Kritik Kesintisiz Varlık (+1 Genel Etki)" },
-];
-
-const PII_ROLE_OPTIONS: { id: PiiRole; label: string }[] = [
-  { id: "none", label: "Kişisel Veri İşleme Yok / Belirtilmedi" },
-  { id: "controller", label: "Veri Sorumlusu (PII Controller — A.1)" },
-  { id: "processor", label: "Veri İşleyen (PII Processor — A.2)" },
-  { id: "both", label: "Her İkisi (Veri Sorumlusu & İşleyen)" },
-];
-
 const SCAN_STATUS_LABELS: Record<ScanJob["status"], string> = {
   queued: "Sıraya Alındı",
   running: "Derin Tarama Sürüyor",
@@ -483,9 +470,6 @@ export default function App() {
   const [address, setAddress] = useState("");
   const [notifyEmail, setNotifyEmail] = useState("");
   const [sectorProfile, setSectorProfile] = useState<SectorProfile>("general");
-  const [riskOwner, setRiskOwner] = useState("Sistem Yöneticisi");
-  const [assetCriticality, setAssetCriticality] = useState<AssetCriticality>("standard");
-  const [piiRole, setPiiRole] = useState<PiiRole>("none");
 
   const [target, setTarget] = useState<TargetSession | null>(null);
   const [scan, setScan] = useState<ScanJob | null>(null);
@@ -511,15 +495,6 @@ export default function App() {
   const [configContent, setConfigContent] = useState("");
   const [selectedRuleIds, setSelectedRuleIds] = useState<string[]>([]);
   const [activeRevisionId, setActiveRevisionId] = useState<string | null>(null);
-
-  function handleSelectSector(next: SectorProfile) {
-    setSectorProfile(next);
-    if (next === "privacy" && piiRole === "none") {
-      setPiiRole("controller");
-    } else if (next !== "privacy" && piiRole === "controller") {
-      setPiiRole("none");
-    }
-  }
 
   async function handleAdminLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -782,9 +757,6 @@ export default function App() {
           authorization_confirmed: true,
           notify_email: trimmedEmail,
           sector_profile: sectorProfile,
-          risk_owner: riskOwner.trim() || "Sistem Yöneticisi",
-          asset_criticality: assetCriticality,
-          pii_role: piiRole,
         }),
       });
       setReport(null);
@@ -1627,7 +1599,7 @@ export default function App() {
           </section>
         )}
 
-        {/* Adım 2: ISO 27005 Bağlam Kurulumu + E-posta & Yetki Onayı */}
+        {/* Adım 2: Sektör Profili + E-posta & Yetki Onayı */}
         {target && !scan && (
           <section className="glass-sheet verify-sheet" aria-live="polite">
             <div className="sheet-top">
@@ -1655,7 +1627,7 @@ export default function App() {
                     <button
                       disabled={busy}
                       key={opt.id}
-                      onClick={() => handleSelectSector(opt.id)}
+                      onClick={() => setSectorProfile(opt.id)}
                       style={{
                         textAlign: "left",
                         padding: "11px 13px",
@@ -1690,118 +1662,13 @@ export default function App() {
               </small>
             </div>
 
-            {/* Risk Sahibi + Varlık Kritikliği + ISO 27701 PII Rolü */}
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
-                gap: 12,
-                margin: "16px 0",
-              }}
-            >
-              <div>
-                <label
-                  className="kicker"
-                  htmlFor="risk-owner-input"
-                  style={{ display: "block", marginBottom: 6 }}
-                >
-                  2. RİSK SAHİBİ (ISO 27001 6.1.2)
-                </label>
-                <input
-                  disabled={busy}
-                  id="risk-owner-input"
-                  onChange={(e) => setRiskOwner(e.target.value)}
-                  placeholder="ör. Bilgi Güvenliği Sorumlusu"
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "10px 12px",
-                    borderRadius: 10,
-                    border: "1px solid rgba(255, 255, 255, 0.18)",
-                    background: "rgba(15, 23, 42, 0.55)",
-                    color: "#f8fafc",
-                    fontSize: 13.5,
-                  }}
-                  type="text"
-                  value={riskOwner}
-                />
-              </div>
-
-              <div>
-                <label
-                  className="kicker"
-                  htmlFor="asset-criticality-select"
-                  style={{ display: "block", marginBottom: 6 }}
-                >
-                  3. VARLIK KRİTİKLİĞİ (ISO 27005 A.2.2)
-                </label>
-                <select
-                  disabled={busy}
-                  id="asset-criticality-select"
-                  onChange={(e) => setAssetCriticality(e.target.value as AssetCriticality)}
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "10px 12px",
-                    borderRadius: 10,
-                    border: "1px solid rgba(255, 255, 255, 0.18)",
-                    background: "rgba(15, 23, 42, 0.85)",
-                    color: "#f8fafc",
-                    fontSize: 13,
-                  }}
-                  value={assetCriticality}
-                >
-                  {CRITICALITY_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  className="kicker"
-                  htmlFor="pii-role-select"
-                  style={{ display: "block", marginBottom: 6 }}
-                >
-                  4. KİŞİSEL VERİ ROLÜ (ISO 27701:2025)
-                </label>
-                <select
-                  disabled={busy}
-                  id="pii-role-select"
-                  onChange={(e) => setPiiRole(e.target.value as PiiRole)}
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "10px 12px",
-                    borderRadius: 10,
-                    border:
-                      sectorProfile === "privacy"
-                        ? "1px solid rgba(139, 92, 246, 0.65)"
-                        : "1px solid rgba(255, 255, 255, 0.18)",
-                    background: "rgba(15, 23, 42, 0.85)",
-                    color: "#f8fafc",
-                    fontSize: 13,
-                  }}
-                  value={piiRole}
-                >
-                  {PII_ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
             <div style={{ margin: "16px 0" }}>
               <label
                 className="kicker"
                 htmlFor="notify-email-input"
                 style={{ display: "block", marginBottom: 8 }}
               >
-                5. RAPORUN GÖNDERİLECEĞİ E-POSTA ADRESİNİZ (ZORUNLU)
+                2. RAPORUN GÖNDERİLECEĞİ E-POSTA ADRESİNİZ (ZORUNLU)
               </label>
               <input
                 autoComplete="email"
@@ -1910,7 +1777,7 @@ export default function App() {
                     {SECTOR_OPTIONS.find((o) => o.id === (scan.sector_profile ?? sectorProfile))
                       ?.label ?? "Genel"}
                   </code>
-                  <code>Risk Sahibi: {scan.risk_owner ?? riskOwner}</code>
+                  {scan.risk_owner && <code>Risk Sahibi: {scan.risk_owner}</code>}
                 </div>
 
                 <div

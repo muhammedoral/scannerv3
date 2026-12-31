@@ -49,6 +49,46 @@ PII_ROLE_LABELS: dict[PiiRole, str] = {
     "both": "Veri Sorumlusu & Veri İşleyen (ISO 27701 Ek A.1 + A.2)",
 }
 
+SECTOR_ISO_DEFAULTS: dict[SectorProfile, dict[str, str]] = {
+    "general": {
+        "risk_owner": "Sistem Yöneticisi",
+        "asset_criticality": "standard",
+        "pii_role": "none",
+    },
+    "finance": {
+        "risk_owner": "Bilgi Güvenliği Yöneticisi",
+        "asset_criticality": "critical",
+        "pii_role": "none",
+    },
+    "privacy": {
+        "risk_owner": "Veri Koruma Sorumlusu (KVKK)",
+        "asset_criticality": "high",
+        "pii_role": "controller",
+    },
+    "cloud": {
+        "risk_owner": "Bulut Altyapı Sorumlusu",
+        "asset_criticality": "high",
+        "pii_role": "none",
+    },
+}
+
+
+def resolve_sector_context(
+    sector_profile: str | None,
+    *,
+    risk_owner: str | None = None,
+    asset_criticality: str | None = None,
+    pii_role: str | None = None,
+) -> tuple[SectorProfile, str, AssetCriticality, PiiRole]:
+    """Sektör profiline göre eksik ISO bağlam alanlarını backend'de otomatik doldurur."""
+    profile = normalize_sector_profile(sector_profile)
+    defaults = SECTOR_ISO_DEFAULTS[profile]
+
+    eff_owner = normalize_risk_owner(risk_owner or defaults["risk_owner"])
+    eff_crit = normalize_asset_criticality(asset_criticality or defaults["asset_criticality"])
+    eff_pii = normalize_pii_role(pii_role or defaults["pii_role"], profile)
+    return profile, eff_owner, eff_crit, eff_pii
+
 SECTOR_PROFILES: dict[SectorProfile, dict[str, Any]] = {
     "general": {
         "id": "general",

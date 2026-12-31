@@ -78,9 +78,9 @@ class ScanCreateRequest(BaseModel):
     domain_id: str
     authorization_confirmed: bool
     sector_profile: SectorProfile = "general"
-    risk_owner: str | None = Field(default="Sistem Yöneticisi", max_length=120)
-    asset_criticality: AssetCriticality = "standard"
-    pii_role: PiiRole = "none"
+    risk_owner: str | None = Field(default=None, max_length=120)
+    asset_criticality: AssetCriticality | None = None
+    pii_role: PiiRole | None = None
 
 
 class LabChallengeRequest(BaseModel):

@@ -32,6 +32,7 @@ from app.database import Base, SessionLocal, engine, get_db
 from app.domain_verification import issue_owner_key, owner_key_matches
 from app.iso_scoring import (
     list_sector_profiles,
+    resolve_sector_context,
     normalize_asset_criticality,
     normalize_pii_role,
     normalize_risk_owner,
@@ -547,10 +548,11 @@ def create_scan(
         )
     )
 
-    sector_profile = normalize_sector_profile(request.sector_profile)
-    risk_owner = normalize_risk_owner(request.risk_owner)
-    asset_criticality = normalize_asset_criticality(request.asset_criticality)
-    pii_role = normalize_pii_role(request.pii_role, sector_profile)
+    sector_profile, risk_owner, asset_criticality, pii_role = resolve_sector_context(
+        request.sector_profile,
+        risk_owner=request.risk_owner,
+        asset_criticality=request.asset_criticality,
+        pii_role=request.pii_role, )
     scan = Scan(
         id=str(uuid4()),
         domain_id=domain.id,
