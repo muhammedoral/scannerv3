@@ -1,5 +1,14 @@
 type Severity = "critical" | "high" | "medium" | "low" | "info" | "unknown";
 export type SectorProfile = "general" | "finance" | "privacy" | "cloud";
+export type AssetCriticality = "standard" | "high" | "critical";
+export type PiiRole = "none" | "controller" | "processor" | "both";
+
+export type SoAEntry = {
+  control_id: string;
+  control_name: string;
+  status: string;
+  justification: string;
+};
 
 export type PdfReportFinding = {
   title: string;
@@ -25,8 +34,15 @@ export type PdfReportFinding = {
   iso_matrix_level?: string;
   iso_acceptance_decision?: string;
   iso_acceptance_color?: "green" | "amber" | "red";
+  residual_likelihood_5?: number;
+  residual_consequence_5?: number;
+  residual_risk_score_25?: number;
+  residual_matrix_level?: string;
+  residual_acceptance_decision?: string;
+  residual_acceptance_color?: "green" | "amber" | "red";
   iso_controls?: string[];
   sector_controls?: string[];
+  pii_principal_impact?: string | null;
   info_exposure_tier?: string | null;
   info_exposure_scale_5?: number;
   info_penalty?: number;
@@ -42,6 +58,12 @@ export type PdfReportData = {
   sector_profile_label?: string;
   applied_standards?: string[];
   risk_appetite?: string;
+  risk_owner?: string;
+  asset_criticality?: AssetCriticality;
+  asset_criticality_label?: string;
+  pii_role?: PiiRole;
+  pii_role_label?: string;
+  existing_controls_notes?: string[];
   checked_at: string;
   checked_ip: string | null;
   http_status: number | null;
@@ -69,6 +91,10 @@ export type PdfReportData = {
   iso_matrix_level?: string;
   iso_acceptance_color?: "green" | "amber" | "red";
   iso_acceptance_decision?: string;
+  residual_iso_risk_score_25?: number;
+  residual_iso_matrix_level?: string;
+  residual_iso_acceptance_color?: "green" | "amber" | "red";
+  residual_iso_acceptance_decision?: string;
   iso_27005_risk_level?: string | null;
   info_exposure_score?: number | null;
   info_exposure_scale_5?: number;
@@ -77,8 +103,12 @@ export type PdfReportData = {
   info_findings_count?: number;
   auto_patchable_count?: number;
   risk_assessment_methodology?: string;
+  soa_entries?: SoAEntry[];
+  scope_boundaries?: string[];
+  future_roadmap?: string[];
   iso_matrix_summary?: {
     matrix_grid?: number[][];
+    residual_matrix_grid?: number[][];
     matrix_counts?: Record<string, number>;
     acceptance_counts?: Record<string, number>;
     info_tier_counts?: Record<string, number>;
@@ -120,6 +150,13 @@ const ACCEPTANCE_META: Record<
   red: { label: "Kabul Edilemez", bg: "#fee2e2", text: "#991b1b", border: "#fca5a5" },
 };
 
+const SOA_STATUS_META: Record<string, { bg: string; text: string }> = {
+  Uygun: { bg: "#dcfce7", text: "#166534" },
+  Kısmi: { bg: "#fef3c7", text: "#92400e" },
+  Eksik: { bg: "#fee2e2", text: "#991b1b" },
+  "Kapsam Dışı": { bg: "#f1f5f9", text: "#475569" },
+};
+
 const STAGE_TITLES: Record<string, string> = {
   zap: "Web Uygulama ve Sayfa Keşfi",
   wapiti: "Form ve Parametre Zafiyet Analizi",
@@ -138,7 +175,7 @@ const ENGINE_STATUS_LABEL: Record<string, { label: string; bg: string; color: st
   timed_out: { label: "Zaman Aşımı", bg: "#fee2e2", color: "#991b1b" },
 };
 
-// ISO/IEC 27005:2022 Tablo A.3 hücre seviyesi (satır: Olasılık 1..5, sütun: Etki 1..5)
+// ISO/IEC 27005:2022 Ek A Tablo A.3 (Olasılık 1..5 × Sonuç / Etki 1..5)
 const TABLE_A3: Record<number, Record<number, string>> = {
   1: { 1: "Çok Düşük", 2: "Çok Düşük", 3: "Düşük", 4: "Düşük", 5: "Düşük" },
   2: { 1: "Çok Düşük", 2: "Düşük", 3: "Düşük", 4: "Orta", 5: "Orta" },
@@ -241,18 +278,18 @@ function buildIsoMatrixTableHtml(grid: number[][]): string {
     <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
       <thead>
         <tr>
-          <th style="width:10%;font-size:8.5px;color:#64748b;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">O\\E</th>
-          <th style="font-size:8.5px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E1</th>
-          <th style="font-size:8.5px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E2</th>
-          <th style="font-size:8.5px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E3</th>
-          <th style="font-size:8.5px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E4</th>
-          <th style="font-size:8.5px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E5</th>
+          <th style="width:10%;font-size:8.3px;color:#64748b;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">O\\S</th>
+          <th style="font-size:8.3px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E1</th>
+          <th style="font-size:8.3px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E2</th>
+          <th style="font-size:8.3px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E3</th>
+          <th style="font-size:8.3px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E4</th>
+          <th style="font-size:8.3px;color:#475569;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 0;">E5</th>
         </tr>
       </thead>
       <tbody>${rowsHtml}</tbody>
     </table>
-    <div style="font-size:8.3px;color:#64748b;margin-top:4px;line-height:1.35;">
-      Koyu çerçeveli hücreler aktif bulgu adedini, soluk sayılar Olasılık × Etki (1–25) matris değerini gösterir.
+    <div style="font-size:8.2px;color:#64748b;margin-top:4px;line-height:1.35;">
+      Dikey: <strong>Olasılık (O1–O5)</strong> · Yatay: <strong>Sonuç / Etki (E1–E5)</strong>. Koyu çerçeve aktif bulgu sayısını gösterir.
     </div>
   `;
 }
@@ -260,11 +297,11 @@ function buildIsoMatrixTableHtml(grid: number[][]): string {
 function buildInfoScaleBarHtml(scale: number): string {
   const colors = ["#10b981", "#22c55e", "#f59e0b", "#f97316", "#dc2626"];
   return `
-    <div style="display:flex;gap:4px;margin-top:6px;">
+    <div style="display:flex;gap:4px;margin-top:5px;">
       ${[1, 2, 3, 4, 5]
         .map(
-          (step) => `
-          <div style="flex:1;height:8px;border-radius:3px;background:${step <= scale ? colors[step - 1] : "#e2e8f0"};"></div>`,
+          (step) =>
+            `<div style="flex:1;height:7px;border-radius:3px;background:${step <= scale ? colors[step - 1] : "#e2e8f0"};"></div>`,
         )
         .join("")}
     </div>
@@ -278,8 +315,13 @@ function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
   const l5 = f.iso_likelihood_5 ?? 2;
   const c5 = f.iso_consequence_5 ?? 2;
   const score25 = f.iso_risk_score_25 ?? l5 * c5;
-  const controls = [...(f.iso_controls ?? []), ...(f.sector_controls ?? [])];
 
+  const resL = f.residual_likelihood_5 ?? 1;
+  const resC = f.residual_consequence_5 ?? Math.max(1, c5 - 1);
+  const res25 = f.residual_risk_score_25 ?? resL * resC;
+  const resLevel = f.residual_matrix_level ?? "Çok Düşük";
+
+  const controls = [...(f.iso_controls ?? []), ...(f.sector_controls ?? [])];
   const shortList = (f.short_term_actions ?? [])
     .slice(0, 3)
     .map((a) => `<li style="margin-bottom:2px;">${esc(a)}</li>`)
@@ -288,23 +330,25 @@ function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
     .slice(0, 3)
     .map((a) => `<li style="margin-bottom:2px;">${esc(a)}</li>`)
     .join("");
-  const patchCode = (f.remediation_code || "").trim().slice(0, 650);
+  const patchCode = (f.remediation_code || "").trim().slice(0, 620);
 
   return `
     <div style="border:1px solid #cbd5e1;border-left:4px solid ${sm.color};border-radius:8px;background:#ffffff;padding:10px 12px;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
         <div style="flex:1;min-width:0;">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span style="padding:2px 6px;border-radius:4px;background:${sm.bg};color:${sm.text};font-size:8.8px;font-weight:800;text-transform:uppercase;">${sm.label}</span>
-            <span style="font-size:12px;font-weight:700;color:#0f172a;">#${index + 1} ${esc(f.title)}</span>
+            <span style="padding:2px 6px;border-radius:4px;background:${sm.bg};color:${sm.text};font-size:8.6px;font-weight:800;text-transform:uppercase;">${sm.label}</span>
+            <span style="font-size:11.8px;font-weight:700;color:#0f172a;">#${index + 1} ${esc(f.title)}</span>
           </div>
-          <div style="font-size:9.5px;color:#475569;margin-top:3px;font-family:ui-monospace,Consolas,monospace;word-break:break-word;">
+          <div style="font-size:9.3px;color:#475569;margin-top:3px;font-family:ui-monospace,Consolas,monospace;word-break:break-word;">
             ${esc(f.owasp_category)} · ${esc(f.location)}
           </div>
         </div>
         <div style="text-align:right;flex-shrink:0;">
-          <div style="font-size:11px;font-weight:800;color:#0f172a;">ISO 5×5: ${score25}/25 (O${l5}×E${c5})</div>
-          <span style="display:inline-block;margin-top:3px;padding:2px 6px;border-radius:4px;border:1px solid ${acc.border};background:${acc.bg};color:${acc.text};font-size:8.6px;font-weight:700;">
+          <div style="font-size:10.5px;font-weight:800;color:#0f172a;">
+            Mevcut: ${score25}/25 (O${l5}×E${c5}) → Artık: ${res25}/25 (${esc(resLevel)})
+          </div>
+          <span style="display:inline-block;margin-top:3px;padding:2px 6px;border-radius:4px;border:1px solid ${acc.border};background:${acc.bg};color:${acc.text};font-size:8.4px;font-weight:700;">
             ${esc(f.iso_acceptance_decision ?? acc.label)}
           </span>
         </div>
@@ -314,16 +358,16 @@ function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
         ${controls
           .map(
             (ctrl) =>
-              `<span style="border:1px solid #bae6fd;background:#f0f9ff;color:#0369a1;border-radius:4px;padding:1.5px 6px;font-size:8.6px;font-weight:700;">${esc(ctrl)}</span>`,
+              `<span style="border:1px solid #bae6fd;background:#f0f9ff;color:#0369a1;border-radius:4px;padding:1.5px 6px;font-size:8.5px;font-weight:700;">${esc(ctrl)}</span>`,
           )
           .join("")}
-        <span style="border:1px solid ${f.auto_patchable ? "#86efac" : "#cbd5e1"};background:${f.auto_patchable ? "#dcfce7" : "#f8fafc"};color:${f.auto_patchable ? "#166534" : "#475569"};border-radius:4px;padding:1.5px 6px;font-size:8.6px;font-weight:700;">
-          ${f.auto_patchable ? "Basit 1-Satır Yama Kapsamında" : "Kapsam Sınırı — Manuel Müdahale"}
+        <span style="border:1px solid ${f.auto_patchable ? "#86efac" : "#cbd5e1"};background:${f.auto_patchable ? "#dcfce7" : "#f8fafc"};color:${f.auto_patchable ? "#166534" : "#475569"};border-radius:4px;padding:1.5px 6px;font-size:8.5px;font-weight:700;">
+          ${f.auto_patchable ? "Basit 1-Satır Yama Kapsamında (ISO 27002)" : "Kapsam Sınırı — Manuel Geliştirici Müdahalesi"}
         </span>
       </div>
 
-      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;padding:5px 8px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;font-size:9.3px;color:#334155;">
-        <span>Matris: <strong>${esc(f.iso_matrix_level ?? "-")}</strong></span>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;padding:5px 8px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;font-size:9.1px;color:#334155;">
+        <span>Risk Düzeyi: <strong>${esc(f.iso_matrix_level ?? "-")}</strong></span>
         <span>·</span>
         <span>İşleme: <strong>${esc(f.risk_treatment)}</strong></span>
         <span>·</span>
@@ -334,20 +378,28 @@ function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
         <span>Erişilebilirlik: <strong>${esc(f.availability_impact)}</strong></span>
       </div>
 
-      <div style="margin-top:6px;font-size:10.2px;line-height:1.45;color:#1e293b;">
+      ${
+        f.pii_principal_impact
+          ? `<div style="margin-top:5px;padding:4px 8px;border-radius:5px;background:#f5f3ff;border:1px solid #ddd6fe;font-size:9px;color:#5b21b6;">
+               <strong>ISO/IEC 27701:2025 İlgili Kişi (PII Principal) Etkisi:</strong> ${esc(f.pii_principal_impact)}
+             </div>`
+          : ""
+      }
+
+      <div style="margin-top:6px;font-size:10px;line-height:1.45;color:#1e293b;">
         <div style="margin-bottom:2px;"><strong>Tehdit Senaryosu:</strong> ${esc(f.threat_scenario)}</div>
-        <div style="margin-bottom:2px;"><strong>Etki:</strong> ${esc(f.impact)}</div>
+        <div style="margin-bottom:2px;"><strong>Sonuç / Etki:</strong> ${esc(f.impact)}</div>
         <div>${esc(f.description)}</div>
       </div>
 
       <div style="display:flex;gap:12px;margin-top:6px;">
         <div style="flex:1;">
-          <div style="font-size:8.5px;font-weight:700;letter-spacing:0.6px;color:#475569;">KISA VADELİ AKSİYON</div>
-          <ul style="margin:3px 0 0;padding-left:14px;font-size:9.6px;line-height:1.4;color:#334155;">${shortList}</ul>
+          <div style="font-size:8.4px;font-weight:700;letter-spacing:0.6px;color:#475569;">KISA VADELİ AKSİYON (ISO 27002)</div>
+          <ul style="margin:3px 0 0;padding-left:14px;font-size:9.4px;line-height:1.4;color:#334155;">${shortList}</ul>
         </div>
         <div style="flex:1;">
-          <div style="font-size:8.5px;font-weight:700;letter-spacing:0.6px;color:#475569;">UZUN VADELİ AKSİYON</div>
-          <ul style="margin:3px 0 0;padding-left:14px;font-size:9.6px;line-height:1.4;color:#334155;">${longList}</ul>
+          <div style="font-size:8.4px;font-weight:700;letter-spacing:0.6px;color:#475569;">UZUN VADELİ AKSİYON</div>
+          <ul style="margin:3px 0 0;padding-left:14px;font-size:9.4px;line-height:1.4;color:#334155;">${longList}</ul>
         </div>
       </div>
 
@@ -355,7 +407,7 @@ function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
         patchCode
           ? `<div style="margin-top:6px;border-radius:6px;background:#0f172a;padding:6px 9px;">
               <div style="font-size:8px;font-weight:700;letter-spacing:0.8px;color:#94a3b8;margin-bottom:2px;">KARAR DESTEK ÇÖZÜM KODU</div>
-              <pre style="margin:0;font-family:ui-monospace,Consolas,monospace;font-size:9px;line-height:1.38;color:#f8fafc;white-space:pre-wrap;word-break:break-word;">${esc(patchCode)}</pre>
+              <pre style="margin:0;font-family:ui-monospace,Consolas,monospace;font-size:8.9px;line-height:1.38;color:#f8fafc;white-space:pre-wrap;word-break:break-word;">${esc(patchCode)}</pre>
             </div>`
           : ""
       }
@@ -382,127 +434,158 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
   const matrixLevel = report.iso_matrix_level ?? "Çok Düşük";
   const accColor = report.iso_acceptance_color ?? "green";
   const acc = ACCEPTANCE_META[accColor] ?? ACCEPTANCE_META.green;
+
+  const res25 = report.residual_iso_risk_score_25 ?? 0;
+  const resLevel = report.residual_iso_matrix_level ?? "Çok Düşük";
+  const resColor = report.residual_iso_acceptance_color ?? "green";
+  const resAcc = ACCEPTANCE_META[resColor] ?? ACCEPTANCE_META.green;
+
   const infoScale5 = report.info_exposure_scale_5 ?? 0;
   const infoLevel = report.info_exposure_level ?? "Düşük";
 
   const blocks: HTMLDivElement[] = [];
 
-  // 1. Üst Kurumsal Başlık
+  // 1. Kurumsal Üst Başlık ve ISO Bağlam Künyesi
   blocks.push(
     createBlock(`
       <div style="border-left:5px solid #0f172a;padding:2px 0 2px 12px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
         <div style="min-width:0;flex:1;">
-          <div style="font-size:9px;font-weight:800;letter-spacing:1.4px;color:#0284c7;text-transform:uppercase;">
+          <div style="font-size:8.8px;font-weight:800;letter-spacing:1.3px;color:#0284c7;text-transform:uppercase;">
             BERSEZ · ISO/IEC 27001 · 27002 · 27005:2022 GÜVENLİK DENETİM RAPORU
           </div>
-          <div style="font-size:18px;font-weight:800;color:#0f172a;margin-top:2px;word-break:break-all;">
+          <div style="font-size:17.5px;font-weight:800;color:#0f172a;margin-top:2px;word-break:break-all;">
             ${esc(report.target_url)}
           </div>
-          <div style="font-size:9.8px;color:#475569;margin-top:2px;font-family:ui-monospace,Consolas,monospace;">
+          <div style="font-size:9.5px;color:#475569;margin-top:2px;font-family:ui-monospace,Consolas,monospace;">
             ${esc(formattedDate)}${report.checked_ip ? ` · IP ${esc(report.checked_ip)}` : ""}${report.http_status ? ` · HTTP ${esc(report.http_status)}` : ""} · TLS: ${report.tls.valid ? "Geçerli" : "Hatalı"}
           </div>
         </div>
-        <div style="text-align:right;flex-shrink:0;font-family:ui-monospace,Consolas,monospace;font-size:9.5px;color:#64748b;">
+        <div style="text-align:right;flex-shrink:0;font-family:ui-monospace,Consolas,monospace;font-size:9.3px;color:#64748b;">
           Rapor ID<br/><strong style="color:#0f172a;font-size:10.5px;">${esc(report.scan_id.slice(0, 12))}</strong>
         </div>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:8px;padding-bottom:8px;border-bottom:1.5px solid #cbd5e1;">
-        <span style="padding:2px 7px;border-radius:4px;background:#0f172a;color:#ffffff;font-size:8.8px;font-weight:700;">
-          Profil: ${esc(report.sector_profile_label ?? "Genel (ISO 27001/27002/27005)")}
-        </span>
+
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;padding:6px 9px;border-radius:6px;background:#f8fafc;border:1px solid #cbd5e1;font-size:9.2px;color:#334155;">
+        <span><strong>Profil:</strong> ${esc(report.sector_profile_label ?? "Genel")}</span>
+        <span>·</span>
+        <span><strong>Risk Sahibi (ISO 27001 6.1.2):</strong> ${esc(report.risk_owner ?? "Sistem Yöneticisi")}</span>
+        <span>·</span>
+        <span><strong>Varlık Kritikliği:</strong> ${esc(report.asset_criticality_label ?? "Standart İş Varlığı")}</span>
+        ${
+          report.pii_role && report.pii_role !== "none"
+            ? `<span>·</span><span><strong>ISO 27701 Rolü:</strong> ${esc(report.pii_role_label ?? report.pii_role)}</span>`
+            : ""
+        }
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;padding-bottom:7px;border-bottom:1.5px solid #cbd5e1;">
         ${standards
           .map(
             (st) =>
-              `<span style="padding:2px 6px;border-radius:4px;background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;font-size:8.6px;font-weight:600;">${esc(st)}</span>`,
+              `<span style="padding:2px 6px;border-radius:4px;background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;font-size:8.4px;font-weight:700;">${esc(st)}</span>`,
           )
           .join("")}
       </div>
     `),
   );
 
-  // 2. ISO/IEC 27005:2022 5×5 Risk Matrisi + Kabul Kararı + Ayrı 1–5 Bilgi Ölçeği
+  // 2. ISO/IEC 27005:2022 5×5 Risk Matrisi + Mevcut / Artık Risk + Ayrı 1–5 Bilgi Ölçeği
   blocks.push(
     createBlock(`
       <div style="display:flex;gap:12px;align-items:stretch;">
-        <div style="flex:1.15;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:10px 12px;">
-          <div style="font-size:10.5px;font-weight:800;color:#0f172a;margin-bottom:6px;">
+        <div style="flex:1.1;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:9px 11px;">
+          <div style="font-size:10.3px;font-weight:800;color:#0f172a;margin-bottom:6px;">
             ISO/IEC 27005:2022 — 5×5 Risk Matrisi (Tablo A.3)
           </div>
           ${buildIsoMatrixTableHtml(grid)}
         </div>
 
-        <div style="flex:1;display:flex;flex-direction:column;gap:8px;">
-          <div style="border:1px solid ${acc.border};border-radius:8px;background:${acc.bg};padding:10px 12px;">
-            <div style="font-size:8.5px;font-weight:800;letter-spacing:0.8px;color:${acc.text};">
-              ZAFİYET RİSK DEĞERLENDİRMESİ (1–25 ÖLÇEĞİ)
+        <div style="flex:1.05;display:flex;flex-direction:column;gap:7px;">
+          <div style="border:1px solid ${acc.border};border-radius:8px;background:${acc.bg};padding:8px 11px;">
+            <div style="font-size:8.2px;font-weight:800;letter-spacing:0.7px;color:${acc.text};">
+              MEVCUT RİSK DÜZEYİ (OLASIIK × SONUÇ / ETKİ)
             </div>
-            <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:4px;">
-              <span style="font-size:20px;font-weight:800;color:#0f172a;">${risk25} / 25</span>
-              <span style="font-size:11px;font-weight:700;color:${acc.text};">
+            <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:3px;">
+              <span style="font-size:18px;font-weight:800;color:#0f172a;">${risk25} / 25</span>
+              <span style="font-size:10.5px;font-weight:700;color:${acc.text};">
                 ${esc(matrixLevel)}${maxL > 0 ? ` (O${maxL}×E${maxC})` : ""}
               </span>
             </div>
-            <div style="font-size:10px;font-weight:700;color:${acc.text};margin-top:4px;">
-              Karar: ${esc(report.iso_acceptance_decision ?? acc.label)}
-            </div>
-            <div style="font-size:9.3px;color:#334155;margin-top:3px;">
-              Eylem Gerektiren: <strong>${actionableFindings.length}</strong> · Risk İştahı: <strong>${esc(report.risk_appetite ?? "Dengeli")}</strong>
+            <div style="font-size:9.5px;font-weight:700;color:${acc.text};margin-top:3px;">
+              Kabul Kararı: ${esc(report.iso_acceptance_decision ?? acc.label)}
             </div>
           </div>
 
-          <div style="border:1px solid #bae6fd;border-radius:8px;background:#f0f9ff;padding:10px 12px;flex:1;">
-            <div style="font-size:8.5px;font-weight:800;letter-spacing:0.8px;color:#0369a1;">
+          <div style="border:1px solid ${resAcc.border};border-radius:8px;background:#ffffff;padding:7px 11px;">
+            <div style="font-size:8.1px;font-weight:800;letter-spacing:0.7px;color:#475569;">
+              KONTROL / YAMA SONRASI ARTIK RİSK (ISO 27005 MD. 8.6.3)
+            </div>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:2px;">
+              <span style="font-size:13.5px;font-weight:800;color:#0f172a;">${risk25}/25 → ${res25}/25 (${esc(resLevel)})</span>
+              <span style="padding:1.5px 6px;border-radius:4px;background:${resAcc.bg};color:${resAcc.text};font-size:8.4px;font-weight:700;">
+                ${esc(resAcc.label)}
+              </span>
+            </div>
+          </div>
+
+          <div style="border:1px solid #bae6fd;border-radius:8px;background:#f0f9ff;padding:8px 11px;flex:1;">
+            <div style="font-size:8.2px;font-weight:800;letter-spacing:0.7px;color:#0369a1;">
               BİLGİ &amp; MARUZİYET ÖLÇEĞİ (AYRI 1–5)
             </div>
-            <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:4px;">
-              <span style="font-size:18px;font-weight:800;color:#0f172a;">${infoScale5} / 5</span>
-              <span style="font-size:11px;font-weight:700;color:#0369a1;">${esc(infoLevel)} Maruziyet</span>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:2px;">
+              <span style="font-size:16px;font-weight:800;color:#0f172a;">${infoScale5} / 5</span>
+              <span style="font-size:10.3px;font-weight:700;color:#0369a1;">${esc(infoLevel)} Maruziyet (${infoFindings.length} kayıt)</span>
             </div>
             ${buildInfoScaleBarHtml(infoScale5)}
-            <div style="font-size:9.2px;color:#334155;margin-top:5px;">
-              Bilgi Kaydı: <strong>${infoFindings.length}</strong> · Basit 1-Satır Yama Uygun: <strong>${report.auto_patchable_count ?? 0}</strong>
-            </div>
           </div>
         </div>
       </div>
     `),
   );
 
-  // 3. Yönetici Özeti + Metodoloji
+  // 3. Yönetici Özeti + Mevcut Kontroller + Metodoloji
+  const existingNotesHtml =
+    report.existing_controls_notes && report.existing_controls_notes.length > 0
+      ? `<div style="margin-top:5px;font-size:9px;color:#334155;">
+           <strong>Mevcut Kontrol Kalibrasyonu (ISO 27005 Md. 7.3.2–7.3.3):</strong> ${esc(report.existing_controls_notes.join(" · "))}
+         </div>`
+      : "";
+
   if (report.executive_summary || report.risk_assessment_methodology) {
     blocks.push(
       createBlock(`
-        <div style="border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;padding:10px 12px;">
+        <div style="border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;padding:9px 12px;">
           ${
             report.executive_summary
-              ? `<div style="font-size:9px;font-weight:800;letter-spacing:0.9px;color:#475569;margin-bottom:3px;">YÖNETİCİ ÖZETİ</div>
-                 <div style="font-size:10.5px;line-height:1.52;color:#1e293b;margin-bottom:${report.risk_assessment_methodology ? "8px" : "0"};">${esc(report.executive_summary)}</div>`
+              ? `<div style="font-size:8.8px;font-weight:800;letter-spacing:0.8px;color:#475569;margin-bottom:3px;">YÖNETİCİ ÖZETİ</div>
+                 <div style="font-size:10.2px;line-height:1.5;color:#1e293b;margin-bottom:6px;">${esc(report.executive_summary)}</div>`
               : ""
           }
           ${
             report.risk_assessment_methodology
-              ? `<div style="border-top:1px solid #e2e8f0;padding-top:6px;font-size:9.4px;line-height:1.45;color:#475569;">
-                   <strong style="color:#0f172a;">ISO/IEC 27005:2022 Puanlama Metodolojisi:</strong> ${esc(report.risk_assessment_methodology)}
+              ? `<div style="border-top:1px solid #e2e8f0;padding-top:5px;font-size:9.1px;line-height:1.42;color:#475569;">
+                   <strong style="color:#0f172a;">ISO/IEC 27005:2022 Metodolojisi:</strong> ${esc(report.risk_assessment_methodology)}
                  </div>`
               : ""
           }
+          ${existingNotesHtml}
         </div>
       `),
     );
   }
 
-  // 4. Kompakt Ciddiyet & OWASP Top 10 Dağılımı (2 Sütun)
+  // 4. Kompakt Ciddiyet & OWASP Dağılımı
   const maxSev = Math.max(1, ...SEVERITY_ORDER.map((s) => dist[s] ?? 0));
   const sevBars = SEVERITY_ORDER.map((s) => {
     const val = dist[s] ?? 0;
     const pct = val > 0 ? Math.max(8, Math.round((val / maxSev) * 100)) : 0;
     return `
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:5px;font-size:9.8px;">
-        <span style="width:62px;color:#334155;font-weight:600;">${SEVERITY_META[s].label}</span>
-        <div style="flex:1;height:7px;background:#e2e8f0;border-radius:4px;overflow:hidden;">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:9.5px;">
+        <span style="width:60px;color:#334155;font-weight:600;">${SEVERITY_META[s].label}</span>
+        <div style="flex:1;height:6.5px;background:#e2e8f0;border-radius:4px;overflow:hidden;">
           <div style="height:100%;width:${pct}%;background:${SEVERITY_META[s].color};"></div>
         </div>
-        <strong style="width:20px;text-align:right;color:#0f172a;">${val}</strong>
+        <strong style="width:18px;text-align:right;color:#0f172a;">${val}</strong>
       </div>`;
   }).join("");
 
@@ -512,44 +595,44 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
           .slice(0, 6)
           .map(
             ([cat, count]) => `
-            <div style="margin-bottom:5px;">
-              <div style="display:flex;justify-content:space-between;font-size:9.5px;color:#1e293b;margin-bottom:2px;gap:6px;">
+            <div style="margin-bottom:4px;">
+              <div style="display:flex;justify-content:space-between;font-size:9.2px;color:#1e293b;margin-bottom:2px;gap:6px;">
                 <span style="word-break:break-word;">${esc(cat)}</span>
                 <strong style="flex-shrink:0;">${count}</strong>
               </div>
-              <div style="height:6px;background:#e2e8f0;border-radius:4px;overflow:hidden;">
+              <div style="height:5.5px;background:#e2e8f0;border-radius:4px;overflow:hidden;">
                 <div style="height:100%;width:${Math.max(8, Math.round((count / maxOwasp) * 100))}%;background:#0284c7;"></div>
               </div>
             </div>`,
           )
           .join("")
-      : `<div style="font-size:10px;color:#64748b;">OWASP dağılım verisi yok.</div>`;
+      : `<div style="font-size:9.5px;color:#64748b;">OWASP dağılım verisi yok.</div>`;
 
   blocks.push(
     createBlock(`
       <div style="display:flex;gap:12px;align-items:stretch;">
-        <div style="flex:1;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:10px 12px;">
-          <div style="font-size:10.5px;font-weight:800;color:#0f172a;margin-bottom:7px;">Bulgu Ciddiyet Dağılımı</div>
+        <div style="flex:1;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:9px 11px;">
+          <div style="font-size:10px;font-weight:800;color:#0f172a;margin-bottom:6px;">Bulgu Ciddiyet Dağılımı</div>
           ${sevBars}
         </div>
-        <div style="flex:1;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:10px 12px;">
-          <div style="font-size:10.5px;font-weight:800;color:#0f172a;margin-bottom:7px;">OWASP Top 10 (2021) Dağılımı</div>
+        <div style="flex:1;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:9px 11px;">
+          <div style="font-size:10px;font-weight:800;color:#0f172a;margin-bottom:6px;">OWASP Top 10 (2021) Dağılımı</div>
           ${owaspBars}
         </div>
       </div>
     `),
   );
 
-  // 5. Bölüm 1: Zafiyet Bulguları (Tehlike Boyutu)
+  // 5. Bölüm 1: Zafiyet Bulguları (ISO/IEC 27005 Risk Değerlendirmesi)
   blocks.push(
     createBlock(`
       <div style="border-bottom:2px solid #0f172a;padding-bottom:4px;margin-top:4px;">
-        <div style="font-size:13px;font-weight:800;color:#0f172a;">
-          1. Zafiyet Bulguları — Tehlike Boyutu (${actionableFindings.length})
+        <div style="font-size:12.5px;font-weight:800;color:#0f172a;">
+          1. Zafiyet Bulguları — ISO/IEC 27005 Risk Değerlendirmesi (${actionableFindings.length})
         </div>
         ${
           report.finding_locations_summary
-            ? `<div style="font-size:9.8px;color:#475569;margin-top:2px;">${esc(report.finding_locations_summary)}</div>`
+            ? `<div style="font-size:9.5px;color:#475569;margin-top:2px;">${esc(report.finding_locations_summary)}</div>`
             : ""
         }
       </div>
@@ -559,7 +642,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
   if (actionableFindings.length === 0) {
     blocks.push(
       createBlock(`
-        <div style="border:1px solid #86efac;border-radius:8px;background:#f0fdf4;padding:10px 12px;font-size:10.5px;color:#166534;">
+        <div style="border:1px solid #86efac;border-radius:8px;background:#f0fdf4;padding:9px 12px;font-size:10px;color:#166534;">
           Bu taramada eylem gerektiren aktif zafiyet tespit edilmemiştir.
         </div>
       `),
@@ -570,15 +653,12 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     });
   }
 
-  // 6. Bölüm 2: Bilgilendirme & Saldırı Yüzeyi Maruziyeti (Kompakt Kurumsal Tablo)
+  // 6. Bölüm 2: Bilgilendirme & Maruziyet Tablosu (1–5)
   blocks.push(
     createBlock(`
       <div style="border-bottom:2px solid #0284c7;padding-bottom:4px;margin-top:4px;">
-        <div style="font-size:13px;font-weight:800;color:#0369a1;">
+        <div style="font-size:12.5px;font-weight:800;color:#0369a1;">
           2. Bilgilendirme &amp; Saldırı Yüzeyi Maruziyeti (${infoFindings.length}) — En Yüksek: ${infoScale5}/5 (${esc(infoLevel)})
-        </div>
-        <div style="font-size:9.5px;color:#475569;margin-top:2px;">
-          Bilgi kayıtları ana 5×5 zafiyet matrisinden ayrıştırılarak 1–5 maruziyet ölçeğinde değerlendirilmiştir.
         </div>
       </div>
     `),
@@ -598,23 +678,24 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
         const s5 = f.info_exposure_scale_5 ?? f.info_penalty ?? 1;
         const badgeBg = s5 >= 4 ? "#fee2e2" : s5 === 3 ? "#fef3c7" : "#dcfce7";
         const badgeTxt = s5 >= 4 ? "#991b1b" : s5 === 3 ? "#92400e" : "#166534";
-        const controls = [...(f.iso_controls ?? []), ...(f.sector_controls ?? [])].join(", ") || "ISO 27002 A.8.9";
+        const controls =
+          [...(f.iso_controls ?? []), ...(f.sector_controls ?? [])].join(", ") || "ISO 27002 A.8.9";
         const action = f.short_term_actions?.[0] || f.description;
         return `
           <tr style="background:${idx % 2 === 1 ? "#f8fafc" : "#ffffff"};">
-            <td style="padding:6px;border:1px solid #e2e8f0;font-size:9.3px;font-weight:700;color:#0f172a;vertical-align:top;">
+            <td style="padding:5px 6px;border:1px solid #e2e8f0;font-size:9px;font-weight:700;color:#0f172a;vertical-align:top;">
               ${esc(f.title)}
-              <div style="font-size:8.4px;font-weight:400;color:#64748b;margin-top:2px;font-family:ui-monospace,Consolas,monospace;">${esc(f.location)}</div>
+              <div style="font-size:8.2px;font-weight:400;color:#64748b;margin-top:1px;font-family:ui-monospace,Consolas,monospace;">${esc(f.location)}</div>
             </td>
-            <td style="padding:6px;border:1px solid #e2e8f0;text-align:center;vertical-align:top;width:88px;">
-              <span style="display:inline-block;padding:2px 6px;border-radius:4px;background:${badgeBg};color:${badgeTxt};font-size:8.6px;font-weight:800;">
+            <td style="padding:5px 6px;border:1px solid #e2e8f0;text-align:center;vertical-align:top;width:82px;">
+              <span style="display:inline-block;padding:1.5px 5px;border-radius:4px;background:${badgeBg};color:${badgeTxt};font-size:8.3px;font-weight:800;">
                 ${s5}/5 · ${esc(f.info_exposure_tier ?? "Düşük")}
               </span>
             </td>
-            <td style="padding:6px;border:1px solid #e2e8f0;font-size:8.6px;color:#0369a1;font-weight:600;vertical-align:top;width:115px;">
+            <td style="padding:5px 6px;border:1px solid #e2e8f0;font-size:8.4px;color:#0369a1;font-weight:600;vertical-align:top;width:110px;">
               ${esc(controls)}
             </td>
-            <td style="padding:6px;border:1px solid #e2e8f0;font-size:9px;color:#334155;line-height:1.4;vertical-align:top;">
+            <td style="padding:5px 6px;border:1px solid #e2e8f0;font-size:8.8px;color:#334155;line-height:1.38;vertical-align:top;">
               ${esc(action)}
             </td>
           </tr>`;
@@ -626,10 +707,10 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
         <table style="width:100%;border-collapse:collapse;">
           <thead>
             <tr style="background:#0f172a;color:#ffffff;">
-              <th style="padding:6px;text-align:left;font-size:9px;border:1px solid #0f172a;">Bulgu ve Konum</th>
-              <th style="padding:6px;text-align:center;font-size:9px;border:1px solid #0f172a;width:88px;">Maruziyet</th>
-              <th style="padding:6px;text-align:left;font-size:9px;border:1px solid #0f172a;width:115px;">ISO Kontrolleri</th>
-              <th style="padding:6px;text-align:left;font-size:9px;border:1px solid #0f172a;">Önerilen Sıkılaştırma</th>
+              <th style="padding:5px 6px;text-align:left;font-size:8.8px;border:1px solid #0f172a;">Bulgu ve Konum</th>
+              <th style="padding:5px 6px;text-align:center;font-size:8.8px;border:1px solid #0f172a;width:82px;">Maruziyet</th>
+              <th style="padding:5px 6px;text-align:left;font-size:8.8px;border:1px solid #0f172a;width:110px;">ISO Kontrolleri</th>
+              <th style="padding:5px 6px;text-align:left;font-size:8.8px;border:1px solid #0f172a;">Önerilen Sıkılaştırma</th>
             </tr>
           </thead>
           <tbody>${infoRows}</tbody>
@@ -638,15 +719,52 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     );
   }
 
-  // 7. Bölüm 3: HTTP Güvenlik Başlıkları & 8 Analiz Aşaması (Yan Yana Kompakt Tablo)
+  // 7. Bölüm 3: ISO/IEC 27001:2022 Ek A — Uygulanabilirlik Bildirgesi (SoA)
+  if (report.soa_entries && report.soa_entries.length > 0) {
+    const soaRows = report.soa_entries
+      .map((entry, idx) => {
+        const st = SOA_STATUS_META[entry.status] ?? { bg: "#f1f5f9", text: "#334155" };
+        return `
+          <tr style="background:${idx % 2 === 1 ? "#f8fafc" : "#ffffff"};">
+            <td style="padding:4.5px 6px;border:1px solid #e2e8f0;font-size:8.6px;font-weight:700;color:#0f172a;width:118px;vertical-align:top;">${esc(entry.control_id)}</td>
+            <td style="padding:4.5px 6px;border:1px solid #e2e8f0;font-size:8.6px;font-weight:600;color:#1e293b;width:145px;vertical-align:top;">${esc(entry.control_name)}</td>
+            <td style="padding:4.5px 6px;border:1px solid #e2e8f0;text-align:center;width:68px;vertical-align:top;">
+              <span style="display:inline-block;padding:1.5px 5px;border-radius:4px;background:${st.bg};color:${st.text};font-size:8.2px;font-weight:800;">${esc(entry.status)}</span>
+            </td>
+            <td style="padding:4.5px 6px;border:1px solid #e2e8f0;font-size:8.5px;color:#334155;line-height:1.35;vertical-align:top;">${esc(entry.justification)}</td>
+          </tr>`;
+      })
+      .join("");
+
+    blocks.push(
+      createBlock(`
+        <div style="border-bottom:2px solid #0f172a;padding-bottom:4px;margin-bottom:7px;font-size:12.5px;font-weight:800;color:#0f172a;">
+          3. ISO/IEC 27001:2022 Ek A — Uygulanabilirlik Bildirgesi (SoA)
+        </div>
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr style="background:#0f172a;color:#ffffff;">
+              <th style="padding:5px 6px;text-align:left;font-size:8.6px;border:1px solid #0f172a;">Kontrol Kodu</th>
+              <th style="padding:5px 6px;text-align:left;font-size:8.6px;border:1px solid #0f172a;">Kontrol Başlığı</th>
+              <th style="padding:5px 6px;text-align:center;font-size:8.6px;border:1px solid #0f172a;">Durum</th>
+              <th style="padding:5px 6px;text-align:left;font-size:8.6px;border:1px solid #0f172a;">Kanıt / Hariç Tutma Gerekçesi</th>
+            </tr>
+          </thead>
+          <tbody>${soaRows}</tbody>
+        </table>
+      `),
+    );
+  }
+
+  // 8. Bölüm 4: HTTP Başlıkları ve 8 Analiz Aşaması
   const headerRows = report.security_headers
     .map((h) => {
       const ok = h.present;
       return `
         <tr>
-          <td style="padding:4.5px 6px;border:1px solid #e2e8f0;font-size:9.2px;font-weight:700;color:#0f172a;">${esc(h.name)}</td>
-          <td style="padding:4.5px 6px;border:1px solid #e2e8f0;text-align:center;width:58px;">
-            <span style="padding:1.5px 6px;border-radius:4px;font-size:8.5px;font-weight:700;background:${ok ? "#dcfce7" : "#fee2e2"};color:${ok ? "#166534" : "#991b1b"};">
+          <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:8.8px;font-weight:700;color:#0f172a;">${esc(h.name)}</td>
+          <td style="padding:4px 6px;border:1px solid #e2e8f0;text-align:center;width:54px;">
+            <span style="padding:1.5px 5px;border-radius:4px;font-size:8.2px;font-weight:700;background:${ok ? "#dcfce7" : "#fee2e2"};color:${ok ? "#166534" : "#991b1b"};">
               ${report.http_status === null ? "?" : ok ? "Aktif" : "Eksik"}
             </span>
           </td>
@@ -663,27 +781,27 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
       };
       return `
         <tr>
-          <td style="padding:4.5px 6px;border:1px solid #e2e8f0;font-size:9.1px;color:#0f172a;">${esc(STAGE_TITLES[eng.tool_name] ?? "Güvenlik Analizi")}</td>
-          <td style="padding:4.5px 6px;border:1px solid #e2e8f0;text-align:center;width:68px;">
-            <span style="padding:1.5px 6px;border-radius:4px;font-size:8.4px;font-weight:700;background:${st.bg};color:${st.color};">${st.label}</span>
+          <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:8.8px;color:#0f172a;">${esc(STAGE_TITLES[eng.tool_name] ?? "Güvenlik Analizi")}</td>
+          <td style="padding:4px 6px;border:1px solid #e2e8f0;text-align:center;width:64px;">
+            <span style="padding:1.5px 5px;border-radius:4px;font-size:8.1px;font-weight:700;background:${st.bg};color:${st.color};">${st.label}</span>
           </td>
-          <td style="padding:4.5px 6px;border:1px solid #e2e8f0;text-align:right;font-size:9px;font-weight:700;color:#334155;width:36px;">${eng.findings.length}</td>
+          <td style="padding:4px 6px;border:1px solid #e2e8f0;text-align:right;font-size:8.8px;font-weight:700;color:#334155;width:32px;">${eng.findings.length}</td>
         </tr>`;
     })
     .join("");
 
   blocks.push(
     createBlock(`
-      <div style="border-bottom:1.5px solid #cbd5e1;padding-bottom:4px;margin-bottom:8px;font-size:12.5px;font-weight:800;color:#0f172a;">
-        3. HTTP Güvenlik Başlıkları ve Analiz Aşamaları Özeti
+      <div style="border-bottom:1.5px solid #cbd5e1;padding-bottom:4px;margin-bottom:7px;font-size:12px;font-weight:800;color:#0f172a;">
+        4. HTTP Güvenlik Başlıkları ve 8 Analiz Aşaması Özeti
       </div>
       <div style="display:flex;gap:12px;align-items:flex-start;">
         <div style="flex:0.9;">
           <table style="width:100%;border-collapse:collapse;">
             <thead>
               <tr style="background:#f1f5f9;">
-                <th style="padding:5px 6px;text-align:left;font-size:8.8px;color:#334155;border:1px solid #cbd5e1;">HTTP Başlığı</th>
-                <th style="padding:5px 6px;text-align:center;font-size:8.8px;color:#334155;border:1px solid #cbd5e1;">Durum</th>
+                <th style="padding:4.5px 6px;text-align:left;font-size:8.5px;color:#334155;border:1px solid #cbd5e1;">HTTP Başlığı</th>
+                <th style="padding:4.5px 6px;text-align:center;font-size:8.5px;color:#334155;border:1px solid #cbd5e1;">Durum</th>
               </tr>
             </thead>
             <tbody>${headerRows}</tbody>
@@ -693,9 +811,9 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
           <table style="width:100%;border-collapse:collapse;">
             <thead>
               <tr style="background:#f1f5f9;">
-                <th style="padding:5px 6px;text-align:left;font-size:8.8px;color:#334155;border:1px solid #cbd5e1;">Analiz Aşaması</th>
-                <th style="padding:5px 6px;text-align:center;font-size:8.8px;color:#334155;border:1px solid #cbd5e1;">Durum</th>
-                <th style="padding:5px 6px;text-align:right;font-size:8.8px;color:#334155;border:1px solid #cbd5e1;">Ham</th>
+                <th style="padding:4.5px 6px;text-align:left;font-size:8.5px;color:#334155;border:1px solid #cbd5e1;">Analiz Aşaması</th>
+                <th style="padding:4.5px 6px;text-align:center;font-size:8.5px;color:#334155;border:1px solid #cbd5e1;">Durum</th>
+                <th style="padding:4.5px 6px;text-align:right;font-size:8.5px;color:#334155;border:1px solid #cbd5e1;">Ham</th>
               </tr>
             </thead>
             <tbody>${stageRows}</tbody>
@@ -705,12 +823,37 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     `),
   );
 
-  // 8. Kapsam ve Sorumluluk Notu
+  // 9. Kapsam Sınırları vs. Mezuniyet Projesi (Faz 2) Yol Haritası
+  const boundariesHtml = (report.scope_boundaries ?? [])
+    .map((b) => `<li style="margin-bottom:2px;">${esc(b)}</li>`)
+    .join("");
+  const roadmapHtml = (report.future_roadmap ?? [])
+    .map((r) => `<li style="margin-bottom:2px;">${esc(r)}</li>`)
+    .join("");
+
+  if (boundariesHtml || roadmapHtml) {
+    blocks.push(
+      createBlock(`
+        <div style="display:flex;gap:10px;align-items:stretch;">
+          <div style="flex:1;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;padding:8px 10px;">
+            <div style="font-size:8.8px;font-weight:800;color:#0f172a;margin-bottom:4px;">GERÇEK KAPSAM SINIRLARI (MİMARİ / DOĞAL)</div>
+            <ul style="margin:0;padding-left:14px;font-size:8.8px;line-height:1.4;color:#334155;">${boundariesHtml}</ul>
+          </div>
+          <div style="flex:1;border:1px solid #bae6fd;border-radius:8px;background:#f0f9ff;padding:8px 10px;">
+            <div style="font-size:8.8px;font-weight:800;color:#0369a1;margin-bottom:4px;">MEZUNİYET PROJESİ (FAZ 2) YOL HARİTASI</div>
+            <ul style="margin:0;padding-left:14px;font-size:8.8px;line-height:1.4;color:#1e293b;">${roadmapHtml}</ul>
+          </div>
+        </div>
+      `),
+    );
+  }
+
+  // 10. Alt Sorumluluk Notu
   blocks.push(
     createBlock(`
-      <div style="font-size:9px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:7px;line-height:1.45;">
-        Bu rapor yalnızca yetki sahibi olunan hedefler için ISO/IEC 27001, 27002 ve 27005:2022 ilkeleri doğrultusunda karar destek amaçlı üretilmiştir.
-        Otomatik yama modülü bilinçli olarak yalnızca tek satırlık zararsız HTTP güvenlik başlığı ekleme/çıkarma kurallarıyla sınırlıdır (ISO 27002 A.8.8, A.8.19, A.8.32); orijinal yapılandırma v1 olarak saklanır ve tüm değişiklikler canlıya alınmadan önce test edilmelidir.
+      <div style="font-size:8.8px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:6px;line-height:1.42;">
+        Bu rapor yalnızca yetki sahibi olunan hedefler için ISO/IEC 27001, 27002 ve 27005:2022 standartları doğrultusunda karar destek amaçlı üretilmiştir.
+        Artık risk değerleri önerilen kontrollerin eksiksiz uygulanması varsayımına dayanır; tüm yapılandırma değişiklikleri canlı ortama alınmadan önce test edilmelidir.
       </div>
     `),
   );
@@ -768,9 +911,9 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
 
       const footer = document.createElement("div");
       footer.style.cssText =
-        "position:absolute;left:0;right:0;bottom:0;height:7.5mm;border-top:1px solid #cbd5e1;display:flex;align-items:center;justify-content:space-between;font-size:8.8px;color:#64748b;";
+        "position:absolute;left:0;right:0;bottom:0;height:7.5mm;border-top:1px solid #cbd5e1;display:flex;align-items:center;justify-content:space-between;font-size:8.6px;color:#64748b;";
       footer.innerHTML = `
-        <span>BERSEZ ISO/IEC 27001·27002·27005 Güvenlik Paneli · ${esc(report.target_url)}</span>
+        <span>BERSEZ ISO/IEC 27001·27002·27005 Paneli · ${esc(report.target_url)}</span>
         <span>Sayfa ${idx + 1} / ${totalPages}</span>
       `;
       pageDiv.appendChild(footer);

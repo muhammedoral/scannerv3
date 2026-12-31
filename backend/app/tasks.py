@@ -25,7 +25,13 @@ from app.gemini_analysis import (
     is_known_false_positive,
     mask_tool_names,
 )
-from app.iso_scoring import enrich_and_score_findings, normalize_sector_profile
+from app.iso_scoring import (
+    enrich_and_score_findings,
+    normalize_asset_criticality,
+    normalize_pii_role,
+    normalize_risk_owner,
+    normalize_sector_profile,
+)
 from app.models import Scan, ScanReport, utc_now
 from app.notifier import send_scan_notification
 from app.passive_checks import check_lab_http_and_headers
@@ -113,7 +119,13 @@ def _build_deduped_fallback(
     engine_results: list[EngineResult],
     target_url: str,
     reason: str,
+    *,
     sector_profile: str = "general",
+    risk_owner: str = "Sistem Yöneticisi",
+    asset_criticality: str = "standard",
+    pii_role: str = "none",
+    security_headers: list[dict[str, object]] | None = None,
+    tls_valid: bool | None = None,
 ) -> dict[str, object]:
     seen: dict[str, dict[str, object]] = {}
     for eng in sorted(engine_results, key=lambda e: e.tool_name):
@@ -170,15 +182,21 @@ def _build_deduped_fallback(
         ),
     )[:40]
     enriched_items, iso_summary = enrich_and_score_findings(
-        items, sector_profile=sector_profile
+        items,
+        sector_profile=sector_profile,
+        risk_owner=risk_owner,
+        asset_criticality=asset_criticality,
+        pii_role=pii_role,
+        security_headers=security_headers,
+        tls_valid=tls_valid,
     )
     return {
         **iso_summary,
         "detected_stack": collect_detected_stack(engine_results),
         "executive_summary": (
             f"Yapay zekâ analiz aşaması tamamlanamadı ({reason}); "
-            "tekilleştirilmiş bulgular, ISO/IEC 27005:2022 5×5 risk skoru ve ayrı "
-            "Bilgi/Maruziyet skoru aşağıda listelendi."
+            "tekilleştirilmiş bulgular, ISO/IEC 27005:2022 5×5 risk matrisi, Artık Risk "
+            "ve Ek A Uygulanabilirlik Bildirgesi (SoA) aşağıda listelendi."
         ),
         "finding_locations_summary": None,
         "findings": enriched_items,
@@ -200,6 +218,10 @@ def prepare_scan(
 
         recipient = scan.notify_email
         sector_profile = normalize_sector_profile(getattr(scan, "sector_profile", "general"))
+        risk_owner = normalize_risk_owner(getattr(scan, "risk_owner", None))
+        asset_criticality = normalize_asset_criticality(getattr(scan, "asset_criticality", "standard"))
+        pii_role = normalize_pii_role(getattr(scan, "pii_role", "none"), sector_profile)
+
         scan.status = "running"
         scan.progress = 5
         scan.message = "Tarama işi arka plan worker'ı tarafından alındı; güvenlik denetimi başlatılıyor."
@@ -225,6 +247,19 @@ def prepare_scan(
             session.commit()
 
             report = check_lab_http_and_headers(allowed_target)
+            raw_headers = report.get("security_headers")
+            headers_for_iso = (
+                [h for h in raw_headers if isinstance(h, dict)]
+                if isinstance(raw_headers, list)
+                else None
+            )
+            raw_tls = report.get("tls")
+            tls_valid_val = (
+                bool(raw_tls.get("valid"))
+                if isinstance(raw_tls, dict) and "valid" in raw_tls
+                else None
+            )
+
             active_stages = list(_ENGINE_STAGES)
             total_stages = len(active_stages)
 
@@ -262,7 +297,7 @@ def prepare_scan(
                 return
 
             scan.progress = 96
-            scan.message = "Son Aşama — ISO/IEC 27005:2022 risk matrisi, sektörel uyum ve çözüm kodlu rapor hazırlanıyor."
+            scan.message = "Son Aşama — ISO/IEC 27005:2022 5×5 matris, Artık Risk ve Ek A SoA raporu hazırlanıyor."
             scan.updated_at = utc_now()
             session.commit()
 
@@ -276,6 +311,11 @@ def prepare_scan(
                 enriched_findings, iso_summary = enrich_and_score_findings(
                     analysis_payload.get("findings", []),
                     sector_profile=sector_profile,
+                    risk_owner=risk_owner,
+                    asset_criticality=asset_criticality,
+                    pii_role=pii_role,
+                    security_headers=headers_for_iso,
+                    tls_valid=tls_valid_val,
                 )
                 analysis_payload["findings"] = enriched_findings
                 analysis_payload.update(iso_summary)
@@ -291,6 +331,11 @@ def prepare_scan(
                     allowed_target,
                     str(exc),
                     sector_profile=sector_profile,
+                    risk_owner=risk_owner,
+                    asset_criticality=asset_criticality,
+                    pii_role=pii_role,
+                    security_headers=headers_for_iso,
+                    tls_valid=tls_valid_val,
                 )
 
             if _is_scan_cancelled(session, scan):
@@ -313,15 +358,16 @@ def prepare_scan(
             report["target_url"] = allowed_target
             report["scan_mode"] = "lab" if is_lab_target else "public"
             report["sector_profile"] = sector_profile
+            report["risk_owner"] = risk_owner
+            report["asset_criticality"] = asset_criticality
+            report["pii_role"] = pii_role
             session.add(ScanReport(scan_id=scan.id, results=report))
             scan.status = "completed"
             scan.progress = 100
-            scan.message = "Denetim tamamlandı: ISO/IEC 27005 rapor, bilgi maruziyet skoru ve güvenli yama paneli hazır."
+            scan.message = "Denetim tamamlandı: ISO/IEC 27005 5×5 matris, Artık Risk, SoA ve basit yama paneli hazır."
             scan.updated_at = utc_now()
             session.commit()
 
-            raw_score = report.get("security_score")
-            score_val = raw_score if isinstance(raw_score, int) and not isinstance(raw_score, bool) else None
             raw_risk = report.get("iso_27005_risk_level")
             risk_val = raw_risk if isinstance(raw_risk, str) else None
             raw_summary = report.get("executive_summary")
@@ -339,7 +385,7 @@ def prepare_scan(
                 progress=100,
                 message=scan.message,
                 recipient=recipient,
-                security_score=score_val,
+                security_score=None,
                 risk_level=risk_val,
                 findings_count=len(findings_list),
                 executive_summary=summary_val,

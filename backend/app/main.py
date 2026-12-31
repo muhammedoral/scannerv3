@@ -30,7 +30,13 @@ from app.config_patcher import (
 )
 from app.database import Base, SessionLocal, engine, get_db
 from app.domain_verification import issue_owner_key, owner_key_matches
-from app.iso_scoring import list_sector_profiles, normalize_sector_profile
+from app.iso_scoring import (
+    list_sector_profiles,
+    normalize_asset_criticality,
+    normalize_pii_role,
+    normalize_risk_owner,
+    normalize_sector_profile,
+)
 from app.models import AuditLog, ConfigRevision, Domain, DomainAccess, Scan, ScanReport
 from app.notifier import normalize_email, send_scan_notification
 from app.rate_limits import (
@@ -184,6 +190,24 @@ async def lifespan(_: FastAPI):
             conn.execute(
                 text(
                     "ALTER TABLE scans ADD COLUMN sector_profile VARCHAR(32) NOT NULL DEFAULT 'general'"
+                )
+            )
+        if "risk_owner" not in cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE scans ADD COLUMN risk_owner VARCHAR(120) NOT NULL DEFAULT 'Sistem Yöneticisi'"
+                )
+            )
+        if "asset_criticality" not in cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE scans ADD COLUMN asset_criticality VARCHAR(24) NOT NULL DEFAULT 'standard'"
+                )
+            )
+        if "pii_role" not in cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE scans ADD COLUMN pii_role VARCHAR(24) NOT NULL DEFAULT 'none'"
                 )
             )
     yield
@@ -524,12 +548,18 @@ def create_scan(
     )
 
     sector_profile = normalize_sector_profile(request.sector_profile)
+    risk_owner = normalize_risk_owner(request.risk_owner)
+    asset_criticality = normalize_asset_criticality(request.asset_criticality)
+    pii_role = normalize_pii_role(request.pii_role, sector_profile)
     scan = Scan(
         id=str(uuid4()),
         domain_id=domain.id,
         target_url=target_url,
         notify_email=notify_email,
         sector_profile=sector_profile,
+        risk_owner=risk_owner,
+        asset_criticality=asset_criticality,
+        pii_role=pii_role,
         authorization_confirmed=True,
         status="queued",
         progress=0,

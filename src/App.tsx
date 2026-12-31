@@ -8,8 +8,10 @@ import { ObsidianBubbleWave } from "./components/ObsidianBubbleWave";
 
 import {
   exportBersezReportPdf,
+  type AssetCriticality,
   type PdfReportData,
   type PdfReportFinding,
+  type PiiRole,
   type SectorProfile,
 } from "./pdfReport";
 
@@ -32,6 +34,9 @@ type ScanJob = {
   domain_id: string;
   target_url: string;
   sector_profile?: SectorProfile;
+  risk_owner?: string;
+  asset_criticality?: AssetCriticality;
+  pii_role?: PiiRole;
   status: "queued" | "running" | "blocked" | "failed" | "completed";
   progress: number;
   message: string;
@@ -139,7 +144,7 @@ const SECTOR_OPTIONS: {
     id: "privacy",
     label: "Kişisel Veri / Sağlık (Gizlilik)",
     standards: "Ana ISO + ISO/IEC 27701:2025 + KVKK",
-    note: "PII gizliliği, önbellek ve veri aktarımı koruması önceliklendirilir.",
+    note: "Veri Sorumlusu/İşleyen rolü ve İlgili Kişi (PII) etkisi dahil edilir.",
   },
   {
     id: "cloud",
@@ -147,6 +152,19 @@ const SECTOR_OPTIONS: {
     standards: "Ana ISO + ISO/IEC 27017",
     note: "Ağ izolasyonu, sunucu yapılandırması ve çok kiracılı sıkılaştırma odaklı.",
   },
+];
+
+const CRITICALITY_OPTIONS: { id: AssetCriticality; label: string }[] = [
+  { id: "standard", label: "Standart İş Varlığı" },
+  { id: "high", label: "Yüksek Kritik Varlık (+1 Çekirdek Etki)" },
+  { id: "critical", label: "Kritik Kesintisiz Varlık (+1 Genel Etki)" },
+];
+
+const PII_ROLE_OPTIONS: { id: PiiRole; label: string }[] = [
+  { id: "none", label: "Kişisel Veri İşleme Yok / Belirtilmedi" },
+  { id: "controller", label: "Veri Sorumlusu (PII Controller — A.1)" },
+  { id: "processor", label: "Veri İşleyen (PII Processor — A.2)" },
+  { id: "both", label: "Her İkisi (Veri Sorumlusu & İşleyen)" },
 ];
 
 const SCAN_STATUS_LABELS: Record<ScanJob["status"], string> = {
@@ -239,6 +257,13 @@ const ACCEPTANCE_STYLES: Record<
   },
 };
 
+const SOA_DARK_STYLES: Record<string, { bg: string; color: string }> = {
+  Uygun: { bg: "rgba(16, 185, 129, 0.18)", color: "#6ee7b7" },
+  Kısmi: { bg: "rgba(245, 158, 11, 0.18)", color: "#fcd34d" },
+  Eksik: { bg: "rgba(244, 63, 94, 0.2)", color: "#fda4af" },
+  "Kapsam Dışı": { bg: "rgba(148, 163, 184, 0.15)", color: "#cbd5e1" },
+};
+
 const ISO_TABLE_A3: Record<number, Record<number, string>> = {
   1: { 1: "Çok Düşük", 2: "Çok Düşük", 3: "Düşük", 4: "Düşük", 5: "Düşük" },
   2: { 1: "Çok Düşük", 2: "Düşük", 3: "Düşük", 4: "Orta", 5: "Orta" },
@@ -278,14 +303,20 @@ function getOwaspDistribution(report: ScanReport): [string, number][] {
   return Object.entries(source).sort((a, b) => b[1] - a[1]);
 }
 
-function getMatrixGrid(report: ScanReport): number[][] {
-  const existing = report.iso_matrix_summary?.matrix_grid;
+function getMatrixGrid(report: ScanReport, mode: "current" | "residual"): number[][] {
+  const existing =
+    mode === "residual"
+      ? report.iso_matrix_summary?.residual_matrix_grid
+      : report.iso_matrix_summary?.matrix_grid;
   if (Array.isArray(existing) && existing.length === 5) return existing;
+
   const grid = Array.from({ length: 5 }, () => [0, 0, 0, 0, 0]);
   for (const f of report.findings) {
     if (f.severity === "info") continue;
-    const l = Math.max(1, Math.min(5, f.iso_likelihood_5 ?? 2));
-    const c = Math.max(1, Math.min(5, f.iso_consequence_5 ?? 2));
+    const rawL = mode === "residual" ? (f.residual_likelihood_5 ?? 1) : (f.iso_likelihood_5 ?? 2);
+    const rawC = mode === "residual" ? (f.residual_consequence_5 ?? 1) : (f.iso_consequence_5 ?? 2);
+    const l = Math.max(1, Math.min(5, rawL));
+    const c = Math.max(1, Math.min(5, rawC));
     grid[l - 1][c - 1] += 1;
   }
   return grid;
@@ -363,11 +394,12 @@ function formatReportText(report: ScanReport): string {
         .map(
           (f, i) =>
             `${i + 1}. ${f.title} [${SEVERITY_TR[f.severity]}]\n` +
-            `   ISO 5x5: ${f.iso_risk_score_25 ?? "-"}/25 (${f.iso_matrix_level ?? "-"}) | Karar: ${f.iso_acceptance_decision ?? "-"}\n` +
+            `   Mevcut Risk (ISO 5x5): ${f.iso_risk_score_25 ?? "-"}/25 (${f.iso_matrix_level ?? "-"}) -> Artık Risk: ${f.residual_risk_score_25 ?? "-"}/25 (${f.residual_matrix_level ?? "-"})\n` +
+            `   Kabul Kararı: ${f.iso_acceptance_decision ?? "-"}\n` +
             `   ISO Kontrolleri: ${[...(f.iso_controls ?? []), ...(f.sector_controls ?? [])].join(", ") || "-"}\n` +
             `   OWASP: ${f.owasp_category} | Konum: ${f.location}\n` +
             `   Tehdit: ${f.threat_scenario}\n` +
-            `   Etki: ${f.impact}\n` +
+            `   Sonuç / Etki: ${f.impact}\n` +
             `   Çözüm Kodu:\n${f.remediation_code}\n`,
         )
         .join("\n")
@@ -376,10 +408,11 @@ function formatReportText(report: ScanReport): string {
   return [
     PROJECT_TITLE,
     `Hedef: ${report.target_url}`,
-    `Profil: ${report.sector_profile_label ?? "Genel"}`,
+    `Profil: ${report.sector_profile_label ?? "Genel"} | Risk Sahibi: ${report.risk_owner ?? "Sistem Yöneticisi"} | Varlık: ${report.asset_criticality_label ?? "Standart"}`,
     `Tarih: ${date}`,
-    `ISO/IEC 27005:2022 Risk Matrisi: ${report.iso_risk_score_25 ?? 0}/25 (${report.iso_matrix_level ?? "Çok Düşük"}) — ${report.iso_acceptance_decision ?? "Kabul Edilebilir"}`,
-    `Bilgi & Maruziyet Ölçeği (Ayrı): ${report.info_exposure_scale_5 ?? 0}/5 (${report.info_exposure_level ?? "Düşük"} Maruziyet)`,
+    `Mevcut Risk (ISO/IEC 27005:2022 5x5): ${report.iso_risk_score_25 ?? 0}/25 (${report.iso_matrix_level ?? "Çok Düşük"}) — ${report.iso_acceptance_decision ?? "Kabul Edilebilir"}`,
+    `Kontrol Sonrası Artık Risk: ${report.residual_iso_risk_score_25 ?? 0}/25 (${report.residual_iso_matrix_level ?? "Çok Düşük"})`,
+    `Bilgi & Maruziyet Ölçeği (Ayrı 1–5): ${report.info_exposure_scale_5 ?? 0}/5 (${report.info_exposure_level ?? "Düşük"} Maruziyet)`,
     `Dağılım: Kritik ${dist.critical} | Yüksek ${dist.high} | Orta ${dist.medium} | Düşük ${dist.low} | Belirsiz ${dist.unknown} | Bilgi ${dist.info}`,
     "",
     "YÖNETİCİ ÖZETİ",
@@ -450,6 +483,10 @@ export default function App() {
   const [address, setAddress] = useState("");
   const [notifyEmail, setNotifyEmail] = useState("");
   const [sectorProfile, setSectorProfile] = useState<SectorProfile>("general");
+  const [riskOwner, setRiskOwner] = useState("Sistem Yöneticisi");
+  const [assetCriticality, setAssetCriticality] = useState<AssetCriticality>("standard");
+  const [piiRole, setPiiRole] = useState<PiiRole>("none");
+
   const [target, setTarget] = useState<TargetSession | null>(null);
   const [scan, setScan] = useState<ScanJob | null>(null);
   const [report, setReport] = useState<ScanReport | null>(null);
@@ -459,6 +496,7 @@ export default function App() {
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<ReportTab>("findings");
+  const [matrixMode, setMatrixMode] = useState<"current" | "residual">("current");
   const [severityFilter, setSeverityFilter] = useState<Severity | "all">("all");
   const [openFindings, setOpenFindings] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -473,6 +511,15 @@ export default function App() {
   const [configContent, setConfigContent] = useState("");
   const [selectedRuleIds, setSelectedRuleIds] = useState<string[]>([]);
   const [activeRevisionId, setActiveRevisionId] = useState<string | null>(null);
+
+  function handleSelectSector(next: SectorProfile) {
+    setSectorProfile(next);
+    if (next === "privacy" && piiRole === "none") {
+      setPiiRole("controller");
+    } else if (next !== "privacy" && piiRole === "controller") {
+      setPiiRole("none");
+    }
+  }
 
   async function handleAdminLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -645,6 +692,7 @@ export default function App() {
       .then((loaded) => {
         setReport(loaded);
         setActiveTab("findings");
+        setMatrixMode("current");
         setSeverityFilter("all");
         const initialOpen: Record<string, boolean> = {};
         const firstAct = loaded.findings.find((f) => f.severity !== "info");
@@ -734,6 +782,9 @@ export default function App() {
           authorization_confirmed: true,
           notify_email: trimmedEmail,
           sector_profile: sectorProfile,
+          risk_owner: riskOwner.trim() || "Sistem Yöneticisi",
+          asset_criticality: assetCriticality,
+          pii_role: piiRole,
         }),
       });
       setReport(null);
@@ -1153,7 +1204,7 @@ export default function App() {
   const distribution = report ? getSeverityDistribution(report) : null;
   const owaspEntries = report ? getOwaspDistribution(report) : [];
   const maxOwasp = Math.max(1, ...owaspEntries.map(([, v]) => v));
-  const matrixGrid = report ? getMatrixGrid(report) : [];
+  const activeMatrixGrid = report ? getMatrixGrid(report, matrixMode) : [];
 
   const actionableFindings = report
     ? report.findings.filter((f) => f.severity !== "info")
@@ -1177,8 +1228,11 @@ export default function App() {
   const selectedSectorMeta =
     SECTOR_OPTIONS.find((opt) => opt.id === sectorProfile) ?? SECTOR_OPTIONS[0];
 
-  const reportAccColor = report?.iso_acceptance_color ?? "green";
-  const reportAccStyle = ACCEPTANCE_STYLES[reportAccColor] ?? ACCEPTANCE_STYLES.green;
+  const displayAccColor =
+    matrixMode === "residual"
+      ? (report?.residual_iso_acceptance_color ?? "green")
+      : (report?.iso_acceptance_color ?? "green");
+  const displayAccStyle = ACCEPTANCE_STYLES[displayAccColor] ?? ACCEPTANCE_STYLES.green;
   const infoScale5 = report?.info_exposure_scale_5 ?? 0;
 
   function renderFindingCard(finding: AIAnalysisFinding, key: string, isInfoView: boolean) {
@@ -1189,6 +1243,9 @@ export default function App() {
     const l5 = finding.iso_likelihood_5 ?? 2;
     const c5 = finding.iso_consequence_5 ?? 2;
     const r25 = finding.iso_risk_score_25 ?? l5 * c5;
+    const resL = finding.residual_likelihood_5 ?? 1;
+    const resC = finding.residual_consequence_5 ?? Math.max(1, c5 - 1);
+    const res25 = finding.residual_risk_score_25 ?? resL * resC;
     const s5 = finding.info_exposure_scale_5 ?? finding.info_penalty ?? 1;
 
     return (
@@ -1215,7 +1272,7 @@ export default function App() {
                   </span>
                 ) : (
                   <span style={{ color: accStyle.color, fontWeight: 700 }}>
-                    ISO 5×5: {r25}/25 (O{l5}×E{c5} · {finding.iso_matrix_level ?? "-"})
+                    Mevcut: {r25}/25 (O{l5}×E{c5}) → Artık: {res25}/25 ({finding.residual_matrix_level ?? "Çok Düşük"})
                   </span>
                 )}
               </div>
@@ -1301,19 +1358,16 @@ export default function App() {
               {!isInfoView ? (
                 <>
                   <span>
-                    ISO 5×5: <b>{r25}/25 (O{l5}×E{c5})</b>
+                    Olasılık × Sonuç/Etki: <b>O{l5}×E{c5} = {r25}/25 ({finding.iso_matrix_level ?? "-"})</b>
+                  </span>
+                  <span>
+                    Artık Risk: <b>O{resL}×E{resC} = {res25}/25 ({finding.residual_matrix_level ?? "Çok Düşük"})</b>
                   </span>
                   <span>
                     İşleme: <b>{finding.risk_treatment}</b>
                   </span>
                   <span>
-                    Gizlilik: <b>{finding.confidentiality_impact}</b>
-                  </span>
-                  <span>
-                    Bütünlük: <b>{finding.integrity_impact}</b>
-                  </span>
-                  <span>
-                    Erişilebilirlik: <b>{finding.availability_impact}</b>
+                    CIA: <b>G:{finding.confidentiality_impact} / B:{finding.integrity_impact} / E:{finding.availability_impact}</b>
                   </span>
                 </>
               ) : (
@@ -1331,12 +1385,29 @@ export default function App() {
               )}
             </div>
 
+            {finding.pii_principal_impact && (
+              <div
+                style={{
+                  margin: "10px 0",
+                  padding: "8px 11px",
+                  borderRadius: 8,
+                  background: "rgba(139, 92, 246, 0.12)",
+                  border: "1px solid rgba(139, 92, 246, 0.35)",
+                  color: "#ddd6fe",
+                  fontSize: 12,
+                }}
+              >
+                <strong>ISO/IEC 27701:2025 İlgili Kişi (PII Principal) Etkisi:</strong>{" "}
+                {finding.pii_principal_impact}
+              </div>
+            )}
+
             <div className="detail-prose">
               <p>
                 <strong>Tehdit Senaryosu:</strong> {finding.threat_scenario}
               </p>
               <p>
-                <strong>Etki:</strong> {finding.impact}
+                <strong>Sonuç / Etki:</strong> {finding.impact}
               </p>
               <p>{finding.description}</p>
               {finding.patch_scope_note && (
@@ -1348,7 +1419,7 @@ export default function App() {
 
             <div className="actions-split">
               <div>
-                <span className="kicker">KISA VADELİ AKSİYONLAR</span>
+                <span className="kicker">KISA VADELİ AKSİYONLAR (ISO 27002)</span>
                 <ul>
                   {finding.short_term_actions.map((a, i) => (
                     <li key={`s-${i}`}>{a}</li>
@@ -1391,7 +1462,7 @@ export default function App() {
       <style>{`
         .bersez-dashboard-grid {
           display: grid;
-          grid-template-columns: minmax(305px, 355px) minmax(0, 1fr);
+          grid-template-columns: minmax(310px, 360px) minmax(0, 1fr);
           gap: 20px;
           align-items: start;
           width: 100%;
@@ -1522,12 +1593,12 @@ export default function App() {
           <section className="showcase-grid" aria-label="Mimari genel bakış">
             <article className="spot-card spot-wide">
               <div className="spot-content">
-                <span className="kicker">01 · ISO/IEC 27005:2022 5×5 MATRİS</span>
-                <h3>Standart Olasılık × Etki (1–25) Puanlaması</h3>
+                <span className="kicker">01 · ISO/IEC 27005:2022 5×5 MATRİS &amp; ARTIK RİSK</span>
+                <h3>Olasılık × Sonuç / Etki = Risk Düzeyi</h3>
                 <p>
-                  Keyfi 0–100 puanı yerine doğrudan ISO/IEC 27005 Tablo A.3 5×5 matrisi ve
-                  sektör profiline (Genel, Finans/PCI-DSS, Gizlilik/ISO 27701, Bulut/ISO 27017)
-                  göre 3 renkli kabul kararı üretilir.
+                  Keyfi 0–100 puanı yerine doğrudan ISO/IEC 27005 Tablo A.3 5×5 matrisi,
+                  Risk Sahibi, Varlık Kritikliği, Artık Risk hesabı ve Ek A Uygulanabilirlik
+                  Bildirgesi (SoA) otomatik üretilir.
                 </p>
               </div>
             </article>
@@ -1545,23 +1616,23 @@ export default function App() {
 
             <article className="spot-card">
               <div className="spot-content">
-                <span className="kicker">03 · BASİT 1-SATIR YAMA &amp; ROLLBACK</span>
-                <h3>Kontrollü Kapsam &amp; v1 Yedek</h3>
+                <span className="kicker">03 · ISO/IEC 27002 BASİT YAMA &amp; ROLLBACK</span>
+                <h3>7 Güvenli 1-Satır Kuralı &amp; v1 Yedek</h3>
                 <p>
-                  Yalnızca uygulamayı bozmayan 7 basit başlık kuralı yapılandırma dosyanıza
-                  uygulanır; orijinal v1 yedeğine tek tıkla geri dönebilirsiniz.
+                  Yalnızca canlı uygulamayı bozmayan 7 tek-satırlık başlık kuralı uygulanır;
+                  orijinal v1 yedeğine tek tıkla geri dönebilirsiniz.
                 </p>
               </div>
             </article>
           </section>
         )}
 
-        {/* Adım 2: Sektör Profili + E-posta & Yetki Onayı */}
+        {/* Adım 2: ISO 27005 Bağlam Kurulumu + E-posta & Yetki Onayı */}
         {target && !scan && (
           <section className="glass-sheet verify-sheet" aria-live="polite">
             <div className="sheet-top">
               <div>
-                <span className="kicker">HEDEF BAĞLAMI (ISO 27005 MADDE 6)</span>
+                <span className="kicker">BAĞLAM KURULUMU (ISO/IEC 27005 MADDE 6 &amp; ISO 27001 6.1.2)</span>
                 <h2 className="sheet-domain">{target.hostname}</h2>
               </div>
               <span className="status-chip chip-ok">Taramaya Hazır ✓</span>
@@ -1569,7 +1640,7 @@ export default function App() {
 
             <div style={{ margin: "16px 0" }}>
               <span className="kicker" style={{ display: "block", marginBottom: 8 }}>
-                HEDEF SEKTÖR VE STANDART PROFİLİ
+                1. HEDEF SEKTÖR VE STANDART PROFİLİ
               </span>
               <div
                 style={{
@@ -1584,7 +1655,7 @@ export default function App() {
                     <button
                       disabled={busy}
                       key={opt.id}
-                      onClick={() => setSectorProfile(opt.id)}
+                      onClick={() => handleSelectSector(opt.id)}
                       style={{
                         textAlign: "left",
                         padding: "11px 13px",
@@ -1613,10 +1684,115 @@ export default function App() {
                   );
                 })}
               </div>
-              <small style={{ display: "block", marginTop: 7, color: "#94a3b8", fontSize: 12 }}>
+              <small style={{ display: "block", marginTop: 6, color: "#94a3b8", fontSize: 12 }}>
                 Seçili Profil: <strong style={{ color: "#e2e8f0" }}>{selectedSectorMeta.label}</strong>{" "}
                 — {selectedSectorMeta.standards}
               </small>
+            </div>
+
+            {/* Risk Sahibi + Varlık Kritikliği + ISO 27701 PII Rolü */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                gap: 12,
+                margin: "16px 0",
+              }}
+            >
+              <div>
+                <label
+                  className="kicker"
+                  htmlFor="risk-owner-input"
+                  style={{ display: "block", marginBottom: 6 }}
+                >
+                  2. RİSK SAHİBİ (ISO 27001 6.1.2)
+                </label>
+                <input
+                  disabled={busy}
+                  id="risk-owner-input"
+                  onChange={(e) => setRiskOwner(e.target.value)}
+                  placeholder="ör. Bilgi Güvenliği Sorumlusu"
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    border: "1px solid rgba(255, 255, 255, 0.18)",
+                    background: "rgba(15, 23, 42, 0.55)",
+                    color: "#f8fafc",
+                    fontSize: 13.5,
+                  }}
+                  type="text"
+                  value={riskOwner}
+                />
+              </div>
+
+              <div>
+                <label
+                  className="kicker"
+                  htmlFor="asset-criticality-select"
+                  style={{ display: "block", marginBottom: 6 }}
+                >
+                  3. VARLIK KRİTİKLİĞİ (ISO 27005 A.2.2)
+                </label>
+                <select
+                  disabled={busy}
+                  id="asset-criticality-select"
+                  onChange={(e) => setAssetCriticality(e.target.value as AssetCriticality)}
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    border: "1px solid rgba(255, 255, 255, 0.18)",
+                    background: "rgba(15, 23, 42, 0.85)",
+                    color: "#f8fafc",
+                    fontSize: 13,
+                  }}
+                  value={assetCriticality}
+                >
+                  {CRITICALITY_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  className="kicker"
+                  htmlFor="pii-role-select"
+                  style={{ display: "block", marginBottom: 6 }}
+                >
+                  4. KİŞİSEL VERİ ROLÜ (ISO 27701:2025)
+                </label>
+                <select
+                  disabled={busy}
+                  id="pii-role-select"
+                  onChange={(e) => setPiiRole(e.target.value as PiiRole)}
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    border:
+                      sectorProfile === "privacy"
+                        ? "1px solid rgba(139, 92, 246, 0.65)"
+                        : "1px solid rgba(255, 255, 255, 0.18)",
+                    background: "rgba(15, 23, 42, 0.85)",
+                    color: "#f8fafc",
+                    fontSize: 13,
+                  }}
+                  value={piiRole}
+                >
+                  {PII_ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div style={{ margin: "16px 0" }}>
@@ -1625,7 +1801,7 @@ export default function App() {
                 htmlFor="notify-email-input"
                 style={{ display: "block", marginBottom: 8 }}
               >
-                RAPORUN GÖNDERİLECEĞİ E-POSTA ADRESİNİZ (ZORUNLU)
+                5. RAPORUN GÖNDERİLECEĞİ E-POSTA ADRESİNİZ (ZORUNLU)
               </label>
               <input
                 autoComplete="email"
@@ -1670,7 +1846,7 @@ export default function App() {
               </span>
               <span className="switch-text">
                 <strong>{target.hostname}</strong> üzerinde aktif güvenlik testi yapmaya yetkim
-                olduğunu onaylıyorum.
+                olduğunu onaylıyorum (ISO/IEC 27002 A.8.34).
               </span>
             </label>
 
@@ -1734,6 +1910,7 @@ export default function App() {
                     {SECTOR_OPTIONS.find((o) => o.id === (scan.sector_profile ?? sectorProfile))
                       ?.label ?? "Genel"}
                   </code>
+                  <code>Risk Sahibi: {scan.risk_owner ?? riskOwner}</code>
                 </div>
 
                 <div
@@ -1772,14 +1949,14 @@ export default function App() {
             )}
 
             <div className="bersez-dashboard-grid">
-              {/* ============ SOL SÜTUN: İNDİRME + 5×5 ISO MATRİS + 1–5 BİLGİ + GRAFİKLER ============ */}
+              {/* ============ SOL SÜTUN: İNDİRME + 5×5 ISO MATRİS (MEVCUT/ARTIK) + 1–5 BİLGİ + GRAFİKLER ============ */}
               <aside className="bersez-left-rail">
-                {/* 1. Hedef & Profil + PDF/TXT/ZIP İndirme */}
+                {/* 1. Hedef & Bağlam + PDF/TXT/ZIP İndirme */}
                 <div className="bersez-rail-card">
-                  <span className="kicker">HEDEF &amp; RAPOR İŞLEMLERİ</span>
+                  <span className="kicker">HEDEF &amp; ISO BAĞLAMI</span>
                   <h2
                     style={{
-                      fontSize: 17,
+                      fontSize: 16.5,
                       fontWeight: 700,
                       color: "#f8fafc",
                       margin: "4px 0 4px",
@@ -1788,12 +1965,12 @@ export default function App() {
                   >
                     {report.target_url}
                   </h2>
-                  <p style={{ fontSize: 11.5, color: "#94a3b8", margin: "0 0 8px" }}>
+                  <p style={{ fontSize: 11, color: "#94a3b8", margin: "0 0 8px" }}>
                     {new Date(report.checked_at).toLocaleString("tr-TR")}
                     {report.checked_ip ? ` · ${report.checked_ip}` : ""}
                     {report.http_status ? ` · HTTP ${report.http_status}` : ""}
                   </p>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 12 }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
                     <span
                       style={{
                         padding: "2px 7px",
@@ -1821,6 +1998,33 @@ export default function App() {
                     >
                       TLS: {report.tls.valid ? "Geçerli" : "Hatalı"}
                     </span>
+                  </div>
+
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: "#cbd5e1",
+                      lineHeight: 1.5,
+                      marginBottom: 10,
+                      padding: "6px 8px",
+                      borderRadius: 8,
+                      background: "rgba(255,255,255,0.04)",
+                    }}
+                  >
+                    <div>
+                      <span style={{ color: "#94a3b8" }}>Risk Sahibi:</span>{" "}
+                      <strong>{report.risk_owner ?? "Sistem Yöneticisi"}</strong>
+                    </div>
+                    <div>
+                      <span style={{ color: "#94a3b8" }}>Varlık:</span>{" "}
+                      <strong>{report.asset_criticality_label ?? "Standart İş Varlığı"}</strong>
+                    </div>
+                    {report.pii_role && report.pii_role !== "none" && (
+                      <div>
+                        <span style={{ color: "#c4b5fd" }}>ISO 27701:</span>{" "}
+                        <strong>{report.pii_role_label ?? report.pii_role}</strong>
+                      </div>
+                    )}
                   </div>
 
                   {/* PDF / TXT / ZIP İndirme Butonları Solda */}
@@ -1864,46 +2068,104 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 2. ISO/IEC 27005:2022 5×5 Risk Matrisi (0–100 Yok!) */}
+                {/* 2. ISO/IEC 27005:2022 5×5 Risk Matrisi (Mevcut / Artık Risk Geçişli) */}
                 <div className="bersez-rail-card">
                   <div
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
-                      alignItems: "baseline",
-                      marginBottom: 6,
+                      alignItems: "center",
+                      gap: 6,
+                      marginBottom: 8,
                     }}
                   >
                     <span className="kicker">ISO 27005 · 5×5 MATRİS</span>
-                    <strong style={{ fontSize: 16, color: "#f8fafc" }}>
-                      {report.iso_risk_score_25 ?? 0} / 25
-                    </strong>
+                    <div style={{ display: "flex", gap: 4 }}>
+                      <button
+                        onClick={() => setMatrixMode("current")}
+                        style={{
+                          padding: "2px 7px",
+                          borderRadius: 5,
+                          fontSize: 10,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          border:
+                            matrixMode === "current"
+                              ? "1px solid #38bdf8"
+                              : "1px solid rgba(255,255,255,0.14)",
+                          background:
+                            matrixMode === "current"
+                              ? "rgba(56,189,248,0.2)"
+                              : "transparent",
+                          color: matrixMode === "current" ? "#e0f2fe" : "#94a3b8",
+                        }}
+                        type="button"
+                      >
+                        Mevcut
+                      </button>
+                      <button
+                        onClick={() => setMatrixMode("residual")}
+                        style={{
+                          padding: "2px 7px",
+                          borderRadius: 5,
+                          fontSize: 10,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          border:
+                            matrixMode === "residual"
+                              ? "1px solid #10b981"
+                              : "1px solid rgba(255,255,255,0.14)",
+                          background:
+                            matrixMode === "residual"
+                              ? "rgba(16,185,129,0.2)"
+                              : "transparent",
+                          color: matrixMode === "residual" ? "#a7f3d0" : "#94a3b8",
+                        }}
+                        type="button"
+                      >
+                        Artık Risk
+                      </button>
+                    </div>
                   </div>
 
                   <div
                     style={{
                       padding: "7px 9px",
                       borderRadius: 8,
-                      background: reportAccStyle.bg,
-                      border: `1px solid ${reportAccStyle.border}`,
-                      color: reportAccStyle.color,
-                      fontSize: 11.5,
+                      background: displayAccStyle.bg,
+                      border: `1px solid ${displayAccStyle.border}`,
+                      color: displayAccStyle.color,
+                      fontSize: 11.2,
                       fontWeight: 700,
-                      marginBottom: 10,
+                      marginBottom: 9,
                     }}
                   >
-                    <div>
-                      Seviye: {report.iso_matrix_level ?? "Çok Düşük"}
-                      {(report.iso_max_likelihood_5 ?? 0) > 0
-                        ? ` (O${report.iso_max_likelihood_5}×E${report.iso_max_consequence_5})`
-                        : ""}
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "baseline",
+                      }}
+                    >
+                      <span>
+                        {matrixMode === "residual"
+                          ? `Artık Risk: ${report.residual_iso_matrix_level ?? "Çok Düşük"}`
+                          : `Risk Düzeyi: ${report.iso_matrix_level ?? "Çok Düşük"}`}
+                      </span>
+                      <strong style={{ fontSize: 14, color: "#f8fafc" }}>
+                        {matrixMode === "residual"
+                          ? `${report.residual_iso_risk_score_25 ?? 0} / 25`
+                          : `${report.iso_risk_score_25 ?? 0} / 25`}
+                      </strong>
                     </div>
-                    <div style={{ fontSize: 10.5, fontWeight: 600, marginTop: 2 }}>
-                      {report.iso_acceptance_decision ?? reportAccStyle.label}
+                    <div style={{ fontSize: 10.2, fontWeight: 600, marginTop: 2 }}>
+                      {matrixMode === "residual"
+                        ? (report.residual_iso_acceptance_decision ?? displayAccStyle.label)
+                        : (report.iso_acceptance_decision ?? displayAccStyle.label)}
                     </div>
                   </div>
 
-                  {/* 5×5 Görsel Matris Tablosu */}
+                  {/* 5×5 Görsel Matris Tablosu: Olasılık (O1–O5) × Sonuç / Etki (E1–E5) */}
                   <table
                     style={{
                       width: "100%",
@@ -1914,7 +2176,7 @@ export default function App() {
                   >
                     <thead>
                       <tr>
-                        <th style={{ fontSize: 9.5, color: "#64748b", padding: 2 }}>O\E</th>
+                        <th style={{ fontSize: 9, color: "#64748b", padding: 2 }}>O\E</th>
                         {[1, 2, 3, 4, 5].map((c) => (
                           <th key={c} style={{ fontSize: 9.5, color: "#94a3b8", padding: 2 }}>
                             E{c}
@@ -1938,7 +2200,7 @@ export default function App() {
                           {[1, 2, 3, 4, 5].map((c) => {
                             const lvl = ISO_TABLE_A3[l][c];
                             const cellColor = MATRIX_DARK_CELL[lvl];
-                            const count = matrixGrid[l - 1]?.[c - 1] ?? 0;
+                            const count = activeMatrixGrid[l - 1]?.[c - 1] ?? 0;
                             return (
                               <td
                                 key={`${l}-${c}`}
@@ -1955,7 +2217,7 @@ export default function App() {
                                   fontSize: count > 0 ? 11.5 : 9.5,
                                   fontWeight: count > 0 ? 800 : 500,
                                 }}
-                                title={`Olasılık ${l} × Etki ${c} = ${l * c} (${lvl}) · ${count} zafiyet`}
+                                title={`Olasılık ${l} × Sonuç/Etki ${c} = ${l * c} (${lvl}) · ${count} zafiyet`}
                               >
                                 {count > 0 ? count : <span style={{ opacity: 0.4 }}>{l * c}</span>}
                               </td>
@@ -1965,9 +2227,12 @@ export default function App() {
                       ))}
                     </tbody>
                   </table>
-                  <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 6 }}>
-                    Beyaz çerçeveli hücreler aktif zafiyet sayısını gösterir. Risk İştahı:{" "}
-                    <strong style={{ color: "#e2e8f0" }}>{report.risk_appetite ?? "Dengeli"}</strong>
+                  <div style={{ fontSize: 9.8, color: "#94a3b8", marginTop: 6, lineHeight: 1.4 }}>
+                    Dikey: <b>Olasılık (O1–O5)</b> · Yatay: <b>Sonuç / Etki (E1–E5)</b>.
+                    Kontrol sonrası düşüş:{" "}
+                    <strong style={{ color: "#6ee7b7" }}>
+                      {report.iso_risk_score_25 ?? 0}/25 → {report.residual_iso_risk_score_25 ?? 0}/25
+                    </strong>
                   </div>
                 </div>
 
@@ -2128,9 +2393,8 @@ export default function App() {
                 </div>
               </aside>
 
-              {/* ============ SAĞ YATAY ALAN: HATALAR · BİLGİ · BASİT YAMA & ROLLBACK · ÖZET ============ */}
+              {/* ============ SAĞ YATAY ALAN: ZAFİYETLER · BİLGİ · BASİT YAMA & ROLLBACK · ISO SoA & ALTYAPI ============ */}
               <div className="bersez-right-main">
-                {/* Yatay Sekme Çubuğu */}
                 <div className="segmented-tabs" role="tablist" style={{ margin: 0 }}>
                   <button
                     className={activeTab === "findings" ? "seg-tab is-active" : "seg-tab"}
@@ -2162,23 +2426,32 @@ export default function App() {
                     role="tab"
                     type="button"
                   >
-                    Özet, Başlıklar &amp; Altyapı
+                    ISO SoA, Kapsam &amp; Altyapı
                   </button>
                 </div>
 
-                {/* SEKME 1: ZAFİYETLER (TEHLİKE BOYUTU) */}
+                {/* SEKME 1: ZAFİYETLER (ISO/IEC 27005 RİSK DEĞERLENDİRMESİ) */}
                 {activeTab === "findings" && (
                   <section className="tab-pane" style={{ marginTop: 0 }}>
                     {report.executive_summary && (
                       <div className="summary-glass" style={{ marginBottom: 14 }}>
                         <span className="kicker">YÖNETİCİ ÖZETİ</span>
                         <p>{report.executive_summary}</p>
+                        {report.existing_controls_notes &&
+                          report.existing_controls_notes.length > 0 && (
+                            <p style={{ fontSize: 12, color: "#94a3b8", marginTop: 8 }}>
+                              <strong>Mevcut Kontrol Kalibrasyonu (ISO 27005 7.3.2–7.3.3):</strong>{" "}
+                              {report.existing_controls_notes.join(" · ")}
+                            </p>
+                          )}
                       </div>
                     )}
 
                     <div className="findings-bar">
                       <div>
-                        <h3>Zafiyetler — ISO 5×5 Tehlike Boyutu ({actionableFindings.length})</h3>
+                        <h3>
+                          Zafiyetler — ISO/IEC 27005 Risk Değerlendirmesi ({actionableFindings.length})
+                        </h3>
                         {report.finding_locations_summary && (
                           <p className="muted-note">{report.finding_locations_summary}</p>
                         )}
@@ -2234,8 +2507,12 @@ export default function App() {
                     <div className="summary-glass" style={{ marginBottom: 14 }}>
                       <span className="kicker">AYRIŞTIRILMIŞ BİLGİ &amp; MARUZİYET (1–5)</span>
                       <p>
-                        Bilgilendirme kayıtları ana 5×5 zafiyet matrisinden ayrılmıştır. En yüksek
-                        maruziyet düzeyi: <strong>{infoScale5}/5 ({report.info_exposure_level ?? "Düşük"} Maruziyet)</strong>.
+                        Bilgilendirme kayıtları ana 5×5 risk matrisinden ayrılmıştır. En yüksek
+                        maruziyet düzeyi:{" "}
+                        <strong>
+                          {infoScale5}/5 ({report.info_exposure_level ?? "Düşük"} Maruziyet)
+                        </strong>
+                        .
                       </p>
                     </div>
 
@@ -2267,7 +2544,7 @@ export default function App() {
                       }}
                     >
                       <span className="kicker">
-                        BİLİNÇLİ OTOMASYON SINIRI (ISO/IEC 27002:2022 A.8.8 · A.8.13 · A.8.19 · A.8.32)
+                        ISO/IEC 27002:2022 A.8.8 · A.8.13 · A.8.19 · A.8.32 — KONTROLLÜ YAMA SINIRI
                       </span>
                       <p>
                         Bu panel <strong>her hatayı değil</strong>, yalnızca canlı siteyi bozmayacak{" "}
@@ -2303,7 +2580,6 @@ export default function App() {
                         marginBottom: 18,
                       }}
                     >
-                      {/* Adım 1 */}
                       <div className="infra-card" style={{ padding: 14 }}>
                         <span className="kicker">ADIM 1 · DOSYAYI YÜKLE &amp; v1 YEDEĞİ AL</span>
                         <div
@@ -2394,7 +2670,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Adım 2 */}
                       <div className="infra-card" style={{ padding: 14 }}>
                         <span className="kicker">ADIM 2 · BASİT 1-SATIR KURALLARI SEÇ (7 KURAL)</span>
                         <p style={{ fontSize: 11.5, color: "#94a3b8", margin: "7px 0 9px" }}>
@@ -2484,7 +2759,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Adım 3: Sürüm Geçmişi, Diff & Rollback */}
                     <h3 className="pane-heading" style={{ marginBottom: 10 }}>
                       Sürüm Geçmişi, Fark (Diff) ve Geri Alma ({workspace?.revisions.length ?? 0})
                     </h3>
@@ -2631,9 +2905,125 @@ export default function App() {
                   </section>
                 )}
 
-                {/* SEKME 4: ÖZET, METODOLOJİ, BAŞLIKLAR & ALTYAPI */}
+                {/* SEKME 4: ISO SoA, KAPSAM vs. MEZUNİYET YOL HARİTASI & ALTYAPI */}
                 {activeTab === "infra" && (
                   <section className="tab-pane" style={{ marginTop: 0 }}>
+                    {report.soa_entries && report.soa_entries.length > 0 && (
+                      <div className="summary-glass" style={{ marginBottom: 16 }}>
+                        <span className="kicker" style={{ display: "block", marginBottom: 8 }}>
+                          ISO/IEC 27001:2022 EK A — UYGULANABİLİRLİK BİLDİRGESİ (SoA)
+                        </span>
+                        <div style={{ overflowX: "auto" }}>
+                          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                            <thead>
+                              <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.14)" }}>
+                                <th style={{ textAlign: "left", padding: "7px 8px", color: "#94a3b8" }}>
+                                  Kontrol
+                                </th>
+                                <th style={{ textAlign: "left", padding: "7px 8px", color: "#94a3b8" }}>
+                                  Başlık
+                                </th>
+                                <th style={{ textAlign: "center", padding: "7px 8px", color: "#94a3b8" }}>
+                                  Durum
+                                </th>
+                                <th style={{ textAlign: "left", padding: "7px 8px", color: "#94a3b8" }}>
+                                  Kanıt / Gerekçe
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {report.soa_entries.map((entry) => {
+                                const st = SOA_DARK_STYLES[entry.status] ?? {
+                                  bg: "rgba(148,163,184,0.15)",
+                                  color: "#cbd5e1",
+                                };
+                                return (
+                                  <tr
+                                    key={entry.control_id}
+                                    style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}
+                                  >
+                                    <td
+                                      style={{
+                                        padding: "7px 8px",
+                                        fontWeight: 700,
+                                        color: "#7dd3fc",
+                                        whiteSpace: "nowrap",
+                                      }}
+                                    >
+                                      {entry.control_id}
+                                    </td>
+                                    <td style={{ padding: "7px 8px", color: "#f8fafc", fontWeight: 600 }}>
+                                      {entry.control_name}
+                                    </td>
+                                    <td style={{ padding: "7px 8px", textAlign: "center" }}>
+                                      <span
+                                        style={{
+                                          padding: "2px 8px",
+                                          borderRadius: 6,
+                                          background: st.bg,
+                                          color: st.color,
+                                          fontSize: 11,
+                                          fontWeight: 700,
+                                          whiteSpace: "nowrap",
+                                        }}
+                                      >
+                                        {entry.status}
+                                      </span>
+                                    </td>
+                                    <td style={{ padding: "7px 8px", color: "#cbd5e1", lineHeight: 1.4 }}>
+                                      {entry.justification}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Gerçek Kapsam Sınırları vs. Mezuniyet Projesi (Faz 2) */}
+                    {((report.scope_boundaries && report.scope_boundaries.length > 0) ||
+                      (report.future_roadmap && report.future_roadmap.length > 0)) && (
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                          gap: 14,
+                          marginBottom: 16,
+                        }}
+                      >
+                        <div className="summary-glass" style={{ margin: 0 }}>
+                          <span className="kicker">GERÇEK KAPSAM SINIRLARI (MİMARİ / DOĞAL)</span>
+                          <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12.5, lineHeight: 1.55, color: "#cbd5e1" }}>
+                            {(report.scope_boundaries ?? []).map((b, i) => (
+                              <li key={`b-${i}`} style={{ marginBottom: 4 }}>
+                                {b}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div
+                          className="summary-glass"
+                          style={{
+                            margin: 0,
+                            borderColor: "rgba(56, 189, 248, 0.35)",
+                            background: "rgba(56, 189, 248, 0.06)",
+                          }}
+                        >
+                          <span className="kicker">MEZUNİYET PROJESİ (FAZ 2) YOL HARİTASI</span>
+                          <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12.5, lineHeight: 1.55, color: "#e0f2fe" }}>
+                            {(report.future_roadmap ?? []).map((r, i) => (
+                              <li key={`r-${i}`} style={{ marginBottom: 4 }}>
+                                {r}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    )}
+
                     {report.risk_assessment_methodology && (
                       <div className="summary-glass" style={{ marginBottom: 14 }}>
                         <span className="kicker">ISO/IEC 27005:2022 METODOLOJİSİ</span>

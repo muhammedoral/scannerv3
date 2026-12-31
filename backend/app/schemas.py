@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validat
 from app.engines.base import EngineResult
 from app.iso_scoring import (
     ISO_27005_2022_METHODOLOGY,
+    AssetCriticality,
+    PiiRole,
     SectorProfile,
     enrich_and_score_findings,
 )
@@ -76,6 +78,9 @@ class ScanCreateRequest(BaseModel):
     domain_id: str
     authorization_confirmed: bool
     sector_profile: SectorProfile = "general"
+    risk_owner: str | None = Field(default="Sistem Yöneticisi", max_length=120)
+    asset_criticality: AssetCriticality = "standard"
+    pii_role: PiiRole = "none"
 
 
 class LabChallengeRequest(BaseModel):
@@ -90,6 +95,9 @@ class ScanResponse(BaseModel):
     domain_id: str
     target_url: str
     sector_profile: SectorProfile = "general"
+    risk_owner: str = "Sistem Yöneticisi"
+    asset_criticality: AssetCriticality = "standard"
+    pii_role: PiiRole = "none"
     status: str
     progress: int
     message: str
@@ -179,6 +187,13 @@ class PriorityAction(BaseModel):
     action: str
 
 
+class SoAEntry(BaseModel):
+    control_id: str
+    control_name: str
+    status: str
+    justification: str
+
+
 class AIAnalysisFinding(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     severity: Literal["info", "low", "medium", "high", "critical", "unknown"]
@@ -199,7 +214,7 @@ class AIAnalysisFinding(BaseModel):
     long_term_actions: list[str] = Field(min_length=1, max_length=8)
     remediation_code: str = Field(min_length=1, max_length=12_000)
 
-    # ISO/IEC 27001/27002/27005:2022 5×5 Matris + Sektörel + Ayrı 1–5 Bilgi Ölçeği
+    # ISO/IEC 27001/27002/27005:2022 5×5 Matris + Artık Risk + ISO 27701 + 1–5 Bilgi
     is_informational: bool = False
     iso_likelihood_5: int = Field(default=2, ge=1, le=5)
     iso_consequence_5: int = Field(default=2, ge=1, le=5)
@@ -207,8 +222,15 @@ class AIAnalysisFinding(BaseModel):
     iso_matrix_level: str = "Düşük"
     iso_acceptance_decision: str = "Kabul Edilebilir"
     iso_acceptance_color: Literal["green", "amber", "red"] = "green"
+    residual_likelihood_5: int = Field(default=1, ge=1, le=5)
+    residual_consequence_5: int = Field(default=1, ge=1, le=5)
+    residual_risk_score_25: int = Field(default=1, ge=1, le=25)
+    residual_matrix_level: str = "Çok Düşük"
+    residual_acceptance_decision: str = "Kabul Edilebilir"
+    residual_acceptance_color: Literal["green", "amber", "red"] = "green"
     iso_controls: list[str] = Field(default_factory=list)
     sector_controls: list[str] = Field(default_factory=list)
+    pii_principal_impact: str | None = None
     info_exposure_tier: str | None = None
     info_exposure_scale_5: int = Field(default=0, ge=0, le=5)
     info_penalty: int = 0
@@ -320,18 +342,34 @@ class AIAnalysisResult(BaseModel):
     sector_profile_label: str = "Genel (ISO 27001/27002/27005)"
     applied_standards: list[str] = Field(default_factory=list)
     risk_appetite: str = "Dengeli"
+    risk_owner: str = "Sistem Yöneticisi"
+    asset_criticality: AssetCriticality = "standard"
+    asset_criticality_label: str = "Standart İş Varlığı"
+    pii_role: PiiRole = "none"
+    pii_role_label: str = "Kişisel Veri İşleme Kapsamı Belirtilmedi"
+    existing_controls_notes: list[str] = Field(default_factory=list)
+
     iso_risk_score_25: int = Field(default=0, ge=0, le=25)
     iso_max_likelihood_5: int = Field(default=0, ge=0, le=5)
     iso_max_consequence_5: int = Field(default=0, ge=0, le=5)
     iso_matrix_level: str = "Çok Düşük"
     iso_acceptance_color: Literal["green", "amber", "red"] = "green"
     iso_acceptance_decision: str = "Kabul Edilebilir"
+
+    residual_iso_risk_score_25: int = Field(default=0, ge=0, le=25)
+    residual_iso_matrix_level: str = "Çok Düşük"
+    residual_iso_acceptance_color: Literal["green", "amber", "red"] = "green"
+    residual_iso_acceptance_decision: str = "Kabul Edilebilir"
+
     info_exposure_score: int | None = Field(default=None, ge=0, le=100)
     info_exposure_scale_5: int = Field(default=0, ge=0, le=5)
     info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] = "Düşük"
     actionable_findings_count: int = 0
     info_findings_count: int = 0
     auto_patchable_count: int = 0
+    soa_entries: list[SoAEntry] = Field(default_factory=list)
+    scope_boundaries: list[str] = Field(default_factory=list)
+    future_roadmap: list[str] = Field(default_factory=list)
     iso_matrix_summary: dict[str, Any] = Field(default_factory=dict)
 
     @computed_field
@@ -378,6 +416,12 @@ class ScanReportResponse(BaseModel):
     sector_profile_label: str = "Genel (ISO 27001/27002/27005)"
     applied_standards: list[str] = Field(default_factory=list)
     risk_appetite: str = "Dengeli"
+    risk_owner: str = "Sistem Yöneticisi"
+    asset_criticality: AssetCriticality = "standard"
+    asset_criticality_label: str = "Standart İş Varlığı"
+    pii_role: PiiRole = "none"
+    pii_role_label: str = "Kişisel Veri İşleme Kapsamı Belirtilmedi"
+    existing_controls_notes: list[str] = Field(default_factory=list)
     checked_at: datetime
     checked_ip: str | None
     http_status: int | None
@@ -392,6 +436,10 @@ class ScanReportResponse(BaseModel):
     iso_matrix_level: str = "Çok Düşük"
     iso_acceptance_color: Literal["green", "amber", "red"] = "green"
     iso_acceptance_decision: str = "Kabul Edilebilir"
+    residual_iso_risk_score_25: int = Field(default=0, ge=0, le=25)
+    residual_iso_matrix_level: str = "Çok Düşük"
+    residual_iso_acceptance_color: Literal["green", "amber", "red"] = "green"
+    residual_iso_acceptance_decision: str = "Kabul Edilebilir"
     iso_27005_risk_level: Literal["Düşük", "Orta", "Yüksek", "Kritik"] | None = None
     info_exposure_score: int | None = Field(default=None, ge=0, le=100)
     info_exposure_scale_5: int = Field(default=0, ge=0, le=5)
@@ -399,6 +447,9 @@ class ScanReportResponse(BaseModel):
     actionable_findings_count: int = 0
     info_findings_count: int = 0
     auto_patchable_count: int = 0
+    soa_entries: list[SoAEntry] = Field(default_factory=list)
+    scope_boundaries: list[str] = Field(default_factory=list)
+    future_roadmap: list[str] = Field(default_factory=list)
     iso_matrix_summary: dict[str, Any] = Field(default_factory=dict)
     executive_summary: str | None = Field(default=None, max_length=5_000)
     finding_locations_summary: str | None = Field(default=None, max_length=3_000)
@@ -415,20 +466,31 @@ class ScanReportResponse(BaseModel):
 
     @model_validator(mode="after")
     def populate_legacy_risk_summaries(self) -> "ScanReportResponse":
-        # Eski kayıtlar veya 5×5 matris ızgarası eksik raporları otomatik yeni ISO 5×5'e çevir
-        has_grid = isinstance(self.iso_matrix_summary, dict) and bool(
-            self.iso_matrix_summary.get("matrix_grid")
-        )
-        if self.findings and not has_grid:
+        # Eski kayıtlar veya SoA/Artık Risk alanları eksik raporları otomatik kalibre et
+        has_soa = bool(self.soa_entries)
+        if self.findings and not has_soa:
             raw_dicts = [f.model_dump() for f in self.findings]
+            header_dicts = [h.model_dump() for h in self.security_headers]
             enriched, iso_summary = enrich_and_score_findings(
-                raw_dicts, sector_profile=self.sector_profile
+                raw_dicts,
+                sector_profile=self.sector_profile,
+                risk_owner=self.risk_owner,
+                asset_criticality=self.asset_criticality,
+                pii_role=self.pii_role,
+                security_headers=header_dicts,
+                tls_valid=self.tls.valid,
             )
             self.findings = [ScanReportFinding.model_validate(item) for item in enriched]
             self.sector_profile = iso_summary["sector_profile"]
             self.sector_profile_label = iso_summary["sector_profile_label"]
             self.applied_standards = iso_summary["applied_standards"]
             self.risk_appetite = iso_summary["risk_appetite"]
+            self.risk_owner = iso_summary["risk_owner"]
+            self.asset_criticality = iso_summary["asset_criticality"]
+            self.asset_criticality_label = iso_summary["asset_criticality_label"]
+            self.pii_role = iso_summary["pii_role"]
+            self.pii_role_label = iso_summary["pii_role_label"]
+            self.existing_controls_notes = iso_summary["existing_controls_notes"]
             self.security_score = None
             self.iso_risk_score_25 = iso_summary["iso_risk_score_25"]
             self.iso_max_likelihood_5 = iso_summary["iso_max_likelihood_5"]
@@ -436,6 +498,10 @@ class ScanReportResponse(BaseModel):
             self.iso_matrix_level = iso_summary["iso_matrix_level"]
             self.iso_acceptance_color = iso_summary["iso_acceptance_color"]
             self.iso_acceptance_decision = iso_summary["iso_acceptance_decision"]
+            self.residual_iso_risk_score_25 = iso_summary["residual_iso_risk_score_25"]
+            self.residual_iso_matrix_level = iso_summary["residual_iso_matrix_level"]
+            self.residual_iso_acceptance_color = iso_summary["residual_iso_acceptance_color"]
+            self.residual_iso_acceptance_decision = iso_summary["residual_iso_acceptance_decision"]
             self.iso_27005_risk_level = iso_summary["iso_27005_risk_level"]
             self.info_exposure_score = None
             self.info_exposure_scale_5 = iso_summary["info_exposure_scale_5"]
@@ -443,6 +509,9 @@ class ScanReportResponse(BaseModel):
             self.actionable_findings_count = iso_summary["actionable_findings_count"]
             self.info_findings_count = iso_summary["info_findings_count"]
             self.auto_patchable_count = iso_summary["auto_patchable_count"]
+            self.soa_entries = [SoAEntry.model_validate(s) for s in iso_summary["soa_entries"]]
+            self.scope_boundaries = iso_summary["scope_boundaries"]
+            self.future_roadmap = iso_summary["future_roadmap"]
             self.iso_matrix_summary = iso_summary["iso_matrix_summary"]
 
         if self.severity_distribution is None:
