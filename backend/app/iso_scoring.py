@@ -164,7 +164,6 @@ SECTOR_PROFILES: dict[SectorProfile, dict[str, Any]] = {
     },
 }
 
-# ISO/IEC 27005:2022 Ek A Tablo A.1 — Sonuç / Etki Ölçeği (Consequence)
 CONSEQUENCE_LABELS: dict[int, str] = {
     1: "1 - Önemsiz (Minor)",
     2: "2 - Belirgin (Significant)",
@@ -173,7 +172,6 @@ CONSEQUENCE_LABELS: dict[int, str] = {
     5: "5 - Yıkıcı (Catastrophic)",
 }
 
-# ISO/IEC 27005:2022 Ek A Tablo A.2 — Olasılık Ölçeği (Likelihood)
 LIKELIHOOD_LABELS: dict[int, str] = {
     1: "1 - Çok Düşük (Unlikely)",
     2: "2 - Düşük (Rather Unlikely)",
@@ -190,8 +188,6 @@ LIKELIHOOD_SHORT_LABELS: dict[int, str] = {
     5: "Neredeyse Kesin",
 }
 
-# ISO/IEC 27005:2022 Ek A Tablo A.3 — Asimetrik 5×5 Risk Matrisi
-# Satır: Olasılık (1..5), Sütun: Sonuç / Etki (1..5)
 ISO_27005_TABLE_A3: dict[int, dict[int, IsoRiskLevel]] = {
     1: {1: "Çok Düşük", 2: "Çok Düşük", 3: "Düşük", 4: "Düşük", 5: "Düşük"},
     2: {1: "Çok Düşük", 2: "Düşük", 3: "Düşük", 4: "Orta", 5: "Orta"},
@@ -208,7 +204,6 @@ ISO_LEVEL_RANK: dict[IsoRiskLevel, int] = {
     "Çok Yüksek": 5,
 }
 
-# Yalnızca dahili uyumluluk amaçlı (UI ve PDF doğrudan iso_matrix_level kullanır)
 _ISO_LEVEL_TO_INTERNAL_SEVERITY: dict[IsoRiskLevel, str] = {
     "Çok Yüksek": "critical",
     "Yüksek": "high",
@@ -217,19 +212,18 @@ _ISO_LEVEL_TO_INTERNAL_SEVERITY: dict[IsoRiskLevel, str] = {
     "Çok Düşük": "low",
 }
 
-# ISO/IEC 27005 Ek A.2.5 senaryo kategorisine göre temel (Olasılık 1–5, Sonuç/Etki 1–5)
-# Ham tarayıcı ciddiyet etiketi eksik ("unknown") olsa dahi ISO senaryosundan deterministik puan üretir.
 _CATEGORY_BASE_5X5: dict[str, tuple[int, int]] = {
     "vuln": (4, 4),
     "auth": (3, 4),
     "crypto": (3, 3),
     "header": (3, 3),
+    "app_config": (2, 3),
     "network": (2, 3),
     "server_leak": (2, 2),
     "cache": (2, 2),
+    "config": (2, 2),
 }
 
-# Ham teknik bulgu sinyali (yalnızca bilinen teknik şiddet ipuçlarını ISO tabanına yansıtır)
 _SIGNAL_OVERRIDE_5X5: dict[str, tuple[int, int]] = {
     "critical": (4, 5),
     "high": (4, 4),
@@ -237,7 +231,32 @@ _SIGNAL_OVERRIDE_5X5: dict[str, tuple[int, int]] = {
     "low": (2, 2),
 }
 
-# Gerçek Kapsam Sınırları vs. Mezuniyet Projesi (Faz 2) Yol Haritası
+_HIGH_PRIORITY_VULN_NEEDLES: tuple[str, ...] = (
+    "cross site scripting",
+    "cross-site scripting",
+    "xss",
+    "sql injection",
+    "sqli",
+    "known vulnerabilities",
+    "known vulnerability",
+    "bilinen zafiyet",
+    "cve-",
+    "remote code execution",
+    "command injection",
+    "ssrf",
+    "xxe",
+    "path traversal",
+    "directory traversal",
+)
+
+_HIGH_PRIORITY_AUTH_NEEDLES: tuple[str, ...] = (
+    "cross site request forgery",
+    "cross-site request forgery",
+    "csrf",
+    "broken access control",
+    "authentication bypass",
+)
+
 SCOPE_BOUNDARIES: list[str] = [
     "Fiziksel, İnsan Kaynakları ve Örgütsel ISO/IEC 27001 Ek A kontrolleri (A.5, A.6, A.7) harici web/ağ denetimiyle teknik olarak ölçülemediğinden SoA kapsamında gerekçeli olarak dışarıda tutulur (ISO 27001 Md. 4.3).",
     "Otomatik yama modülü, canlı servisi tek tıkla bozma riskini önlemek amacıyla bilinçli olarak yalnızca 7 adet tek-satırlık güvenli HTTP başlığı ekleme/çıkarma kuralıyla sınırlıdır (ISO 27002 A.8.32).",
@@ -250,10 +269,36 @@ FUTURE_ROADMAP: list[str] = [
     "Mezuniyet Fazı — İsteğe bağlı sunucu içi ajan/SSH desteği ile loglama (A.8.15), işletim sistemi yamaları ve iç yapılandırma denetimi.",
 ]
 
-# (anahtar_kelime, kategori, iso_27002_kontrolleri, basit_1_satir_yama_kurali, kapsam_notu)
 _FINDING_CLASSIFICATION_RULES: tuple[
     tuple[str, str, tuple[str, ...], str | None, str | None], ...
 ] = (
+    # 1. Aktif uygulama / CVE zafiyetleri (öncelikli)
+    ("cross site scripting", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.28"), None, None),
+    ("cross-site scripting", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.28"), None, None),
+    ("xss", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.28"), None, None),
+    ("sql injection", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.28"), None, None),
+    ("sqli", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.28"), None, None),
+    ("known vulnerabilities", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.19"), None, None),
+    ("known vulnerability", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.19"), None, None),
+    ("bilinen zafiyet", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.19"), None, None),
+    ("cve-", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.19"), None, None),
+    ("remote code execution", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.28"), None, None),
+    ("command injection", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.28"), None, None),
+    ("ssrf", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.26"), None, None),
+    ("path traversal", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.28"), None, None),
+    # 2. Kimlik doğrulama, oturum ve erişim kontrolleri
+    ("cross site request forgery", "auth", ("ISO 27002 A.8.26", "ISO 27002 A.8.28"), None, None),
+    ("cross-site request forgery", "auth", ("ISO 27002 A.8.26", "ISO 27002 A.8.28"), None, None),
+    ("csrf", "auth", ("ISO 27002 A.8.26", "ISO 27002 A.8.28"), None, None),
+    ("open redirect", "auth", ("ISO 27002 A.8.26", "ISO 27002 A.8.28"), None, None),
+    ("açık yönlendirme", "auth", ("ISO 27002 A.8.26", "ISO 27002 A.8.28"), None, None),
+    ("cookie", "auth", ("ISO 27002 A.8.5", "ISO 27002 A.8.26"), None, None),
+    ("çerez", "auth", ("ISO 27002 A.8.5", "ISO 27002 A.8.26"), None, None),
+    ("jwt", "auth", ("ISO 27002 A.8.5", "ISO 27002 A.8.24"), None, None),
+    ("auth", "auth", ("ISO 27002 A.8.3", "ISO 27002 A.8.5"), None, None),
+    ("gizli dizin", "auth", ("ISO 27002 A.8.3", "ISO 27002 A.8.9"), None, None),
+    ("/api", "auth", ("ISO 27002 A.8.3", "ISO 27002 A.8.26"), None, None),
+    # 3. HTTP güvenlik başlıkları
     (
         "unsafe-inline",
         "header",
@@ -263,6 +308,13 @@ _FINDING_CLASSIFICATION_RULES: tuple[
     ),
     (
         "content-security-policy",
+        "header",
+        ("ISO 27002 A.8.9", "ISO 27002 A.8.26"),
+        None,
+        "Kapsam sınırı (Manuel): CSP politikası uygulamanın tüm harici kaynaklarına göre geliştirici tarafından doğrulanmalıdır.",
+    ),
+    (
+        "content security policy",
         "header",
         ("ISO 27002 A.8.9", "ISO 27002 A.8.26"),
         None,
@@ -305,6 +357,13 @@ _FINDING_CLASSIFICATION_RULES: tuple[
     ),
     ("x-permitted-cross-domain", "header", ("ISO 27002 A.8.9",), "x-permitted-cdp", None),
     ("eksik http güvenlik başlıkları", "header", ("ISO 27002 A.8.9",), "x-permitted-cdp", None),
+    # 4. İstemci bütünlüğü & harici kaynak yapılandırmaları
+    ("sub resource integrity", "app_config", ("ISO 27002 A.8.9", "ISO 27002 A.8.26"), None, None),
+    ("subresource integrity", "app_config", ("ISO 27002 A.8.9", "ISO 27002 A.8.26"), None, None),
+    ("alt kaynak bütünlüğü", "app_config", ("ISO 27002 A.8.9", "ISO 27002 A.8.26"), None, None),
+    ("cross-domain javascript", "app_config", ("ISO 27002 A.8.9", "ISO 27002 A.8.26"), None, None),
+    ("üçüncü taraf alan adından javascript", "app_config", ("ISO 27002 A.8.9", "ISO 27002 A.8.26"), None, None),
+    # 5. Önbellek, bilgi sızıntısı, kriptografi ve ağ
     (
         "cache-control",
         "cache",
@@ -317,22 +376,20 @@ _FINDING_CLASSIFICATION_RULES: tuple[
     ("http başlık bulgusu", "server_leak", ("ISO 27002 A.8.9", "ISO 27002 A.8.12"), "hide-server-banner", None),
     ("x-powered-by", "server_leak", ("ISO 27002 A.8.9", "ISO 27002 A.8.12"), "hide-server-banner", None),
     ("via header", "server_leak", ("ISO 27002 A.8.9",), "hide-server-banner", None),
+    ("banner information leak", "server_leak", ("ISO 27002 A.8.9", "ISO 27002 A.8.12"), None, None),
+    ("sayfa içi sunucu sürüm", "server_leak", ("ISO 27002 A.8.9", "ISO 27002 A.8.12"), None, None),
+    ("private ip disclosure", "server_leak", ("ISO 27002 A.8.9", "ISO 27002 A.8.12"), None, None),
+    ("dahili ip adresi", "server_leak", ("ISO 27002 A.8.9", "ISO 27002 A.8.12"), None, None),
+    ("timestamp disclosure", "server_leak", ("ISO 27002 A.8.9", "ISO 27002 A.8.12"), None, None),
+    ("zaman damgası", "server_leak", ("ISO 27002 A.8.9", "ISO 27002 A.8.12"), None, None),
     ("tls", "crypto", ("ISO 27002 A.8.24", "ISO 27002 A.8.20"), None, None),
     ("ssl", "crypto", ("ISO 27002 A.8.24",), None, None),
     ("cipher", "crypto", ("ISO 27002 A.8.24",), None, None),
-    ("cookie", "auth", ("ISO 27002 A.8.5", "ISO 27002 A.8.26"), None, None),
-    ("jwt", "auth", ("ISO 27002 A.8.5", "ISO 27002 A.8.24"), None, None),
-    ("auth", "auth", ("ISO 27002 A.8.3", "ISO 27002 A.8.5"), None, None),
-    ("sql", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.28"), None, None),
-    ("xss", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.28"), None, None),
-    ("cve-", "vuln", ("ISO 27002 A.8.8", "ISO 27002 A.8.19"), None, None),
     ("port: 22", "network", ("ISO 27002 A.8.20", "ISO 27002 A.8.2"), None, None),
     ("portu: 22", "network", ("ISO 27002 A.8.20", "ISO 27002 A.8.2"), None, None),
     ("portu: 80", "network", ("ISO 27002 A.8.20", "ISO 27002 A.8.24"), None, None),
     ("portu: 443", "network", ("ISO 27002 A.8.20", "ISO 27002 A.8.24"), None, None),
     ("açık tcp portu", "network", ("ISO 27002 A.8.20", "ISO 27002 A.8.21"), None, None),
-    ("gizli dizin", "auth", ("ISO 27002 A.8.3", "ISO 27002 A.8.9"), None, None),
-    ("/api", "auth", ("ISO 27002 A.8.3", "ISO 27002 A.8.26"), None, None),
 )
 
 _SECTOR_CONTROL_MAP: dict[SectorProfile, dict[str, tuple[str, ...]]] = {
@@ -340,29 +397,35 @@ _SECTOR_CONTROL_MAP: dict[SectorProfile, dict[str, tuple[str, ...]]] = {
     "finance": {
         "crypto": ("PCI-DSS v4.0 Req 4.2.1", "BDDK Md. 26 (Şifreleme)"),
         "header": ("PCI-DSS v4.0 Req 6.4.3", "PCI-DSS v4.0 Req 6.2.4"),
+        "app_config": ("PCI-DSS v4.0 Req 6.4.3", "PCI-DSS v4.0 Req 6.2.4"),
         "server_leak": ("PCI-DSS v4.0 Req 2.2.4", "BDDK Sistem Sıkılaştırma"),
         "auth": ("PCI-DSS v4.0 Req 8.2 / 8.3", "BDDK Kimlik Doğrulama"),
         "network": ("PCI-DSS v4.0 Req 1.2.1", "PCI-DSS v4.0 Req 2.2.5"),
         "vuln": ("PCI-DSS v4.0 Req 6.3 / 11.3", "BDDK Zafiyet Yönetimi"),
         "cache": ("PCI-DSS v4.0 Req 3.3", "Hassas Veri Önbellek Koruması"),
+        "config": ("PCI-DSS v4.0 Req 2.2", "BDDK Yapılandırma Güvenliği"),
     },
     "privacy": {
         "crypto": ("ISO 27701:2025 A.3.26", "ISO 27701:2025 A.3.28"),
         "header": ("ISO 27701:2025 A.3.28", "ISO 27701:2025 A.3.29"),
+        "app_config": ("ISO 27701:2025 A.3.28", "ISO 27701:2025 A.3.29"),
         "server_leak": ("ISO 27701:2025 A.3.16", "KVKK Md. 12 (Teknik Tedbir)"),
         "auth": ("ISO 27701:2025 A.3.8", "ISO 27701:2025 A.3.23"),
         "network": ("ISO 27701:2025 A.3.7", "KVKK Veri Güvenliği Rehberi"),
         "vuln": ("ISO 27701:2025 A.3.16", "ISO 27701:2025 A.3.27"),
         "cache": ("ISO 27701:2025 A.1.4.7", "ISO 27701:2025 A.3.14"),
+        "config": ("ISO 27701:2025 A.3.16", "KVKK Md. 12 (Teknik Tedbir)"),
     },
     "cloud": {
         "crypto": ("ISO 27017 CLD.8.24", "ISO 27002 A.5.23"),
         "header": ("ISO 27017 CLD.8.9", "ISO 27002 A.5.23"),
+        "app_config": ("ISO 27017 CLD.8.9", "ISO 27002 A.5.23"),
         "server_leak": ("ISO 27017 CLD.8.9", "Bulut Yapılandırma Sıkılaştırma"),
         "auth": ("ISO 27017 CLD.8.5", "ISO 27002 A.5.15"),
         "network": ("ISO 27017 CLD.8.22", "ISO 27002 A.8.22"),
         "vuln": ("ISO 27017 CLD.8.8", "ISO 27002 A.8.8"),
         "cache": ("ISO 27017 CLD.8.12", "ISO 27002 A.8.12"),
+        "config": ("ISO 27017 CLD.8.9", "ISO 27002 A.8.9"),
     },
 }
 
@@ -381,9 +444,21 @@ _INFO_LEVEL_3_NEEDLES: tuple[str, ...] = (
     "portu: 80",
     "port: 80",
     "cache-control",
+    "content-security-policy",
+    "content security policy",
+    "strict-transport-security",
+    "hsts",
+    "x-frame-options",
+    "anti-clickjacking",
+    "x-content-type-options",
+    "referrer-policy",
+    "permissions-policy",
     "coep",
     "coop",
     "corp",
+    "cross-origin-embedder-policy",
+    "cross-origin-opener-policy",
+    "cross-origin-resource-policy",
     "eksik http güvenlik başlıkları",
 )
 _INFO_LEVEL_2_NEEDLES: tuple[str, ...] = (
@@ -444,7 +519,13 @@ def list_sector_profiles() -> list[dict[str, Any]]:
 
 
 def _fold(text: str) -> str:
-    return text.replace("İ", "i").replace("I", "ı").lower().replace("\u0307", "")
+    return (
+        text.replace("İ", "i")
+        .replace("I", "i")
+        .replace("ı", "i")
+        .lower()
+        .replace("\u0307", "")
+    )
 
 
 def classify_finding_context(
@@ -457,7 +538,7 @@ def classify_finding_context(
     for needle, category, controls, rule_id, custom_note in _FINDING_CLASSIFICATION_RULES:
         if _fold(needle) in blob:
             return category, list(controls), rule_id, custom_note
-    return "vuln", ["ISO 27002 A.8.8", "ISO 27002 A.8.9"], None, None
+    return "config", ["ISO 27002 A.8.8", "ISO 27002 A.8.9"], None, None
 
 
 def score_info_iso_5x5(
@@ -487,11 +568,27 @@ def score_info_iso_5x5(
     return like, cons, score_25, level
 
 
-def _base_iso_5x5_for_finding(category: str, raw_signal: str) -> tuple[int, int]:
+def _base_iso_5x5_for_finding(
+    category: str,
+    raw_signal: str,
+    title: str = "",
+    description: str = "",
+) -> tuple[int, int]:
     """ISO/IEC 27005 Ek A.2.5 senaryo kategorisi ve teknik sinyale göre temel (Olasılık, Sonuç/Etki) döndürür."""
-    if raw_signal in _SIGNAL_OVERRIDE_5X5:
-        return _SIGNAL_OVERRIDE_5X5[raw_signal]
-    return _CATEGORY_BASE_5X5.get(category, (2, 2))
+    sig_like, sig_cons = _SIGNAL_OVERRIDE_5X5.get(
+        raw_signal, _CATEGORY_BASE_5X5.get(category, (2, 2))
+    )
+    blob = _fold(f"{title} {description}")
+
+    # Gerçek istismar zafiyetleri (XSS, SQLi, bilinen CVE, RCE) en az O4×E4 (16/25 Yüksek) tabanından başlar
+    if category == "vuln" and any(_fold(n) in blob for n in _HIGH_PRIORITY_VULN_NEEDLES):
+        return max(sig_like, 4), max(sig_cons, 4)
+
+    # CSRF ve erişim kontrolü zafiyetleri en az O3×E4 (12/25 Yüksek) tabanından başlar
+    if category == "auth" and any(_fold(n) in blob for n in _HIGH_PRIORITY_AUTH_NEEDLES):
+        return max(sig_like, 3), max(sig_cons, 4)
+
+    return sig_like, sig_cons
 
 
 def _acceptance_decision(
@@ -541,7 +638,7 @@ def _pii_principal_impact_note(
     )
     if category in {"crypto", "auth", "vuln"}:
         return f"Yüksek İlgili Kişi (PII Principal) Etkisi — Kişisel verilerin yetkisiz erişim/ifşa riski ({role_prefix}, ISO 27701 Md. 6.1.2)."
-    if category in {"header", "cache"}:
+    if category in {"header", "cache", "app_config"}:
         return f"Orta İlgili Kişi (PII Principal) Etkisi — Oturum/önbellek üzerinden istemci tarafı PII maruziyeti ({role_prefix})."
     return f"Düşük İlgili Kişi (PII Principal) Etkisi — Dolaylı altyapı parmak izi riski ({role_prefix})."
 
@@ -562,7 +659,11 @@ def _build_soa_entries(
         present_headers = sum(1 for h in security_headers if bool(h.get("present")))
 
     vuln_cnt = actionable_categories.get("vuln", 0)
-    header_cnt = actionable_categories.get("header", 0)
+    header_cnt = (
+        actionable_categories.get("header", 0)
+        + actionable_categories.get("app_config", 0)
+        + actionable_categories.get("config", 0)
+    )
     leak_cnt = actionable_categories.get("server_leak", 0) + actionable_categories.get("cache", 0)
     net_cnt = actionable_categories.get("network", 0)
     crypto_cnt = actionable_categories.get("crypto", 0)
@@ -739,7 +840,6 @@ def enrich_and_score_findings(
     like_boost_cats = set(meta["likelihood_boost_categories"])
     info_boost = int(meta["info_boost"])
 
-    # ISO 27005 Md. 7.3.2–7.3.3: Mevcut kontrollerin olasılık kalibrasyonu
     missing_headers_count = 0
     present_headers_count = 0
     if security_headers:
@@ -908,7 +1008,7 @@ def enrich_and_score_findings(
         actionable_count += 1
         actionable_categories[category] = actionable_categories.get(category, 0) + 1
 
-        base_like, base_cons = _base_iso_5x5_for_finding(category, raw_sev)
+        base_like, base_cons = _base_iso_5x5_for_finding(category, raw_sev, title, desc)
         eff_cons = base_cons
         eff_like = base_like
 
@@ -973,7 +1073,6 @@ def enrich_and_score_findings(
             worst_res_acc_decision = res_decision
 
         item["is_informational"] = False
-        # Eski 'unknown' veya çelişkili ham etiketler tamamen silinir; tek kaynak ISO Risk Düzeyidir
         item["severity"] = _ISO_LEVEL_TO_INTERNAL_SEVERITY[matrix_level]
         item["info_exposure_tier"] = None
         item["info_exposure_scale_5"] = 0
@@ -995,18 +1094,14 @@ def enrich_and_score_findings(
         item["residual_acceptance_color"] = res_color
         enriched.append(item)
 
-    # ISO/IEC 27005:2022 Md. 7.4.2 & 8.6.1 öncelik sırası:
-    # 1) Aktif zafiyetler üstte, bilgi kayıtları kendi içinde ayrı sıralı
-    # 2) Kabul Kararı (Kırmızı > Sarı > Yeşil)  3) Tablo A.3 Risk Düzeyi
-    # 4) 0–25 Puan  5) Gerçekleşme Olasılığı  6) Sonuç / Etki
     enriched.sort(
         key=lambda x: (
             1 if x.get("is_informational") else 0,
             -color_priority.get(str(x.get("iso_acceptance_color", "green")), 1),
             -ISO_LEVEL_RANK.get(x.get("iso_matrix_level", "Çok Düşük"), 1),
             -int(x.get("iso_risk_score_25", 0)),
-            -int(x.get("iso_likelihood_5", 0)),
             -int(x.get("iso_consequence_5", 0)),
+            -int(x.get("iso_likelihood_5", 0)),
             str(x.get("title", "")).lower(),
         )
     )
@@ -1048,12 +1143,10 @@ def enrich_and_score_findings(
         "iso_acceptance_color": worst_acceptance_color,
         "iso_acceptance_decision": worst_acceptance_decision,
         "iso_27005_risk_level": overall_iso_level,
-        # Artık Risk Özeti (ISO 27005 Md. 8.6.3)
         "residual_iso_risk_score_25": worst_res_score_25,
         "residual_iso_matrix_level": worst_res_matrix_level,
         "residual_iso_acceptance_color": worst_res_acc_color,
         "residual_iso_acceptance_decision": worst_res_acc_decision,
-        # Ayrı 2. ISO 0–25 Bilgi & Maruziyet Hesabı (Olası Tehdit Senaryosu)
         "info_iso_risk_score_25": worst_info_score_25,
         "info_iso_max_likelihood_5": worst_info_like,
         "info_iso_max_consequence_5": worst_info_cons,

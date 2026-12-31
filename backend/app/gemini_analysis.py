@@ -77,10 +77,15 @@ _OWASP_CANONICAL_LABELS: dict[str, str] = {
 _OWASP_CODE_RE = re.compile(r"\b(A(?:0[1-9]|10):2021)\b", re.IGNORECASE)
 
 CANONICAL_FINDING_PATTERNS: tuple[tuple[str, str, str], ...] = (
+    # CSP (zayıf önce, eksik sonra; tireli/tiresiz tüm varyantlar tekilleştirilir)
     ("unsafe-inline", "header:csp-weak", "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı"),
     ("weak content security policy", "header:csp-weak", "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı"),
     ("content security policy configuration", "header:csp-weak", "Zayıf Content-Security-Policy (CSP): unsafe-inline Kullanımı"),
     ("content-security-policy", "header:csp-missing", "Content-Security-Policy (CSP) Başlığı Eksik"),
+    ("content security policy (csp) header not set", "header:csp-missing", "Content-Security-Policy (CSP) Başlığı Eksik"),
+    ("content security policy header not set", "header:csp-missing", "Content-Security-Policy (CSP) Başlığı Eksik"),
+    ("content security policy", "header:csp-missing", "Content-Security-Policy (CSP) Başlığı Eksik"),
+    # Güvenlik başlıkları
     ("strict-transport-security", "header:hsts", "Strict-Transport-Security (HSTS) Başlığı Eksik"),
     ("x-content-type-options", "header:xcto", "X-Content-Type-Options Başlığı Eksik"),
     ("x-frame-options", "header:xfo", "X-Frame-Options / Anti-Clickjacking Başlığı Eksik"),
@@ -90,8 +95,31 @@ CANONICAL_FINDING_PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("cross-origin-opener-policy", "header:coop", "Cross-Origin-Opener-Policy (COOP) Başlığı Eksik"),
     ("cross-origin-resource-policy", "header:corp", "Cross-Origin-Resource-Policy (CORP) Başlığı Eksik"),
     ("cross-origin-embedder-policy", "header:coep", "Cross-Origin-Embedder-Policy (COEP) Başlığı Eksik"),
+    # Uygulama zafiyetleri & istemci bütünlüğü (tekilleştirme + standart Türkçe başlık)
+    ("reflected cross site scripting", "vuln:xss-reflected", "Yansıtmalı Siteler Arası Betik Çalıştırma (Reflected XSS)"),
+    ("cross site scripting (reflected)", "vuln:xss-reflected", "Yansıtmalı Siteler Arası Betik Çalıştırma (Reflected XSS)"),
+    ("stored cross site scripting", "vuln:xss-stored", "Kalıcı Siteler Arası Betik Çalıştırma (Stored XSS)"),
+    ("cross site scripting (persistent)", "vuln:xss-stored", "Kalıcı Siteler Arası Betik Çalıştırma (Stored XSS)"),
+    ("cross site request forgery", "auth:csrf", "Siteler Arası İstek Sahteciliği (CSRF) Koruması Eksik"),
+    ("cross-site request forgery", "auth:csrf", "Siteler Arası İstek Sahteciliği (CSRF) Koruması Eksik"),
+    ("absence of anti-csrf", "auth:csrf", "Siteler Arası İstek Sahteciliği (CSRF) Koruması Eksik"),
+    ("sub resource integrity", "app:sri-missing", "Harici Betiklerde Alt Kaynak Bütünlüğü (SRI) Eksik"),
+    ("subresource integrity", "app:sri-missing", "Harici Betiklerde Alt Kaynak Bütünlüğü (SRI) Eksik"),
+    ("alt kaynak bütünlüğü", "app:sri-missing", "Harici Betiklerde Alt Kaynak Bütünlüğü (SRI) Eksik"),
+    ("cross-domain javascript source file inclusion", "app:cross-domain-js", "Üçüncü Taraf Alan Adından JavaScript Yüklemesi"),
+    ("httponly flag cookie", "auth:cookie-httponly", "Oturum Çerezinde HttpOnly Bayrağı Eksik"),
+    ("cookie no httponly", "auth:cookie-httponly", "Oturum Çerezinde HttpOnly Bayrağı Eksik"),
+    ("secure flag cookie", "auth:cookie-secure", "Oturum Çerezinde Secure Bayrağı Eksik"),
+    ("cookie without secure", "auth:cookie-secure", "Oturum Çerezinde Secure Bayrağı Eksik"),
+    ("cookie without samesite", "auth:cookie-samesite", "Oturum Çerezinde SameSite Özniteliği Eksik"),
+    ("open redirect", "auth:open-redirect", "Açık Yönlendirme (Open Redirect) Zafiyeti"),
+    # Bilgi sızıntısı & sunucu başlıkları
     ("server leaks version", "header:server-version", "Sunucu Sürüm Bilgisi İfşası (Server Başlığı)"),
     ("x-powered-by", "header:x-powered-by", "Teknoloji/Sürüm Bilgisi İfşası (X-Powered-By)"),
+    ("in page banner information leak", "leak:page-banner", "Sayfa İçi Sunucu Sürüm Bilgisi İfşası"),
+    ("private ip disclosure", "leak:private-ip", "Dahili IP Adresi İfşası (Private IP Disclosure)"),
+    ("timestamp disclosure", "leak:timestamp", "Unix Zaman Damgası İfşası (Timestamp Disclosure)"),
+    # Bilgilendirme (info) kayıtları
     ("detect ssl certificate issuer", "info:ssl-issuer", "SSL Sertifika Sağlayıcı Bilgisi"),
     ("ssl sertifika sağlayıcı", "info:ssl-issuer", "SSL Sertifika Sağlayıcı Bilgisi"),
     ("ssl dns names", "info:ssl-san", "SSL Sertifikası Alternatif Alan Adları (SAN)"),
@@ -192,7 +220,6 @@ _EVIDENCE_HINT_KEYS = (
     "category",
 )
 
-# 0–100 security_score kaldırıldı; puanlama yalnızca iso_scoring.py 5×5 matrisiyle yapılır
 _RESPONSE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -206,6 +233,10 @@ _RESPONSE_SCHEMA = {
             "items": {
                 "type": "OBJECT",
                 "properties": {
+                    "canonical_key": {
+                        "type": "STRING",
+                        "description": "INPUT_JSON içindeki unique_findings öğesinin birebir aynı canonical_key değeri.",
+                    },
                     "title": {"type": "STRING"},
                     "severity": {
                         "type": "STRING",
@@ -250,6 +281,7 @@ _RESPONSE_SCHEMA = {
                     "remediation_code": {"type": "STRING"},
                 },
                 "required": [
+                    "canonical_key",
                     "title",
                     "severity",
                     "owasp_category",
@@ -287,7 +319,8 @@ class GeminiAnalysisError(RuntimeError):
 def _fold_tr(value: str) -> str:
     return (
         value.replace("İ", "i")
-        .replace("I", "ı")
+        .replace("I", "i")
+        .replace("ı", "i")
         .lower()
         .replace("\u0307", "")
     )
@@ -610,13 +643,15 @@ def _prompt(
         "(see filtered_false_positives in INPUT_JSON and briefly note it in executive_summary if non-empty). "
         "You MUST return an exact 1-to-1 entry in findings for EVERY SINGLE item in unique_findings — "
         "DO NOT drop, merge, omit, or invent any finding. "
-        "Keep the exact severity and exact title (when already Turkish) from unique_findings for every item. "
+        "For EVERY finding, copy the exact `canonical_key` and `severity` from unique_findings verbatim. "
         "Keep descriptions concise (2–3 sentences) so the JSON response never truncates. "
-        "TURKISH TECHNICAL TRANSLATION RULE: Translate 100% of titles, descriptions, threat_scenario, impact, "
+        "TURKISH TECHNICAL TRANSLATION RULE: Translate 100% of English titles (for example 'nginx Version with Known Vulnerabilities' "
+        "-> 'Bilinen Zafiyetlere Sahip Nginx Sürümü'), descriptions, threat_scenario, impact, "
         "business_continuity_impact, risk_rationale, short_term_actions, long_term_actions, finding_locations_summary, "
-        "and executive_summary into clear, professional technical TURKISH — NEVER leave any English sentence in descriptions or threat_scenario. "
-        "DO NOT translate or distort standard cybersecurity/web terms, header names, protocols, or directives — "
-        "keep terms such as CSP, unsafe-inline, XSS, SQLi, HSTS, TLS, SSL, WAF, SAN, CORS, COEP, COOP, CORP, "
+        "and executive_summary into clear, professional technical TURKISH — NEVER leave any English title or sentence untranslated. "
+        "When a title in unique_findings is ALREADY in Turkish, keep it intact. "
+        "DO NOT distort standard cybersecurity/web terms, header names, protocols, or directives — "
+        "keep terms such as CSP, unsafe-inline, XSS, CSRF, SQLi, HSTS, TLS, SSL, WAF, SAN, CORS, COEP, COOP, CORP, "
         "Cache-Control, Set-Cookie, HttpOnly, SameSite, SRI, CVE, SPA, HTTP 200/301/404, and OWASP intact inside natural Turkish sentences. "
         "TOOL NAME MASKING RULE: NEVER mention scanner or tool brand names (such as ZAP, OWASP ZAP, Wapiti, Nuclei, "
         "Nikto, ffuf, Nmap, SSLyze) in titles, descriptions, threat_scenario, impact, or summaries; if multiple entries "
@@ -938,7 +973,19 @@ def analyze_engine_results(
                 "Gemini yanıtında tarama raporunda bulunmayan bir motor adı vardı; rapor doğrulanamadı."
             )
 
-        key, tr_title = canonical_finding_key(finding.title, finding.description)
+        # Önce Gemini'nin döndürdüğü canonical_key ile eşleştir (Türkçeye çevrilen başlıklar düşmez)
+        echoed_key = (finding.canonical_key or "").strip()
+        derived_key, tr_title = canonical_finding_key(finding.title, finding.description)
+        if echoed_key and echoed_key in expected_by_key:
+            key = echoed_key
+            if not tr_title:
+                _, tr_title = canonical_finding_key(
+                    str(expected_by_key[key].get("title", "")),
+                    str(expected_by_key[key].get("description", "")),
+                )
+        else:
+            key = derived_key
+
         if key in seen_keys:
             continue
         if expected_by_key and key not in expected_by_key:

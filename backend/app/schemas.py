@@ -158,6 +158,7 @@ class SoAEntry(BaseModel):
 
 
 class AIAnalysisFinding(BaseModel):
+    canonical_key: str | None = Field(default=None, exclude=True)
     title: str = Field(min_length=1, max_length=300)
     severity: Literal["info", "low", "medium", "high", "critical", "unknown"] = "low"
     owasp_category: str = Field(min_length=1, max_length=200)
@@ -177,7 +178,6 @@ class AIAnalysisFinding(BaseModel):
     long_term_actions: list[str] = Field(min_length=1, max_length=8)
     remediation_code: str = Field(min_length=1, max_length=12_000)
 
-    # Tek Düzlem: ISO/IEC 27005:2022 5×5 Matris + Artık Risk + ISO 27701 + 2. ISO 0–25 Bilgi
     is_informational: bool = False
     iso_likelihood_5: int = Field(default=2, ge=1, le=5)
     iso_consequence_5: int = Field(default=2, ge=1, le=5)
@@ -235,8 +235,8 @@ def _priority_action_plan_for(
             _ACCEPTANCE_PRIORITY.get(item[1].iso_acceptance_color, 1),
             ISO_LEVEL_RANK.get(item[1].iso_matrix_level, 1),
             item[1].iso_risk_score_25,
-            item[1].iso_likelihood_5,
             item[1].iso_consequence_5,
+            item[1].iso_likelihood_5,
             -item[0],
         ),
         reverse=True,
@@ -439,7 +439,6 @@ class ScanReportResponse(BaseModel):
 
     @model_validator(mode="after")
     def ensure_pure_iso_27005(self) -> "ScanReportResponse":
-        # Eski kayıtlar veya 0–25 bilgi puanı eksik raporları saf ISO 27005'e otomatik kalibre et
         has_info_items = any(
             (f.is_informational or f.severity == "info") for f in self.findings
         )

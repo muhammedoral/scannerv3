@@ -274,9 +274,12 @@ function getMatrixGrid(report: PdfReportData): number[][] {
   return grid;
 }
 
-function createBlock(html: string): HTMLDivElement {
+function createBlock(html: string, keepWithNext = false): HTMLDivElement {
   const div = document.createElement("div");
   div.style.cssText = "width:100%;box-sizing:border-box;margin:0 0 10px 0;";
+  if (keepWithNext) {
+    div.dataset.keepWithNext = "1";
+  }
   div.innerHTML = html;
   return div;
 }
@@ -455,10 +458,38 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
   const resColor = report.residual_iso_acceptance_color ?? "green";
   const resAcc = ACCEPTANCE_META[resColor] ?? ACCEPTANCE_META.green;
 
-  const infoRisk25 = report.info_iso_risk_score_25 ?? 0;
-  const infoMaxL = report.info_iso_max_likelihood_5 ?? 0;
-  const infoMaxC = report.info_iso_max_consequence_5 ?? 0;
-  const infoMatrixLevel = report.info_iso_matrix_level ?? "Çok Düşük";
+  // 2. ISO 0–25 bilgi puanı (0/25 fallback korumalı)
+  const topInfo = infoFindings.reduce<PdfReportFinding | null>((best, cur) => {
+    const curScore =
+      cur.iso_risk_score_25 ?? (cur.iso_likelihood_5 ?? 1) * (cur.iso_consequence_5 ?? 1);
+    const bestScore = best
+      ? (best.iso_risk_score_25 ?? (best.iso_likelihood_5 ?? 1) * (best.iso_consequence_5 ?? 1))
+      : -1;
+    return curScore > bestScore ? cur : best;
+  }, null);
+
+  const infoMaxL =
+    report.info_iso_max_likelihood_5 && report.info_iso_max_likelihood_5 > 0
+      ? report.info_iso_max_likelihood_5
+      : (topInfo?.iso_likelihood_5 ?? 0);
+  const infoMaxC =
+    report.info_iso_max_consequence_5 && report.info_iso_max_consequence_5 > 0
+      ? report.info_iso_max_consequence_5
+      : (topInfo?.iso_consequence_5 ?? 0);
+  const infoRisk25 =
+    report.info_iso_risk_score_25 && report.info_iso_risk_score_25 > 0
+      ? report.info_iso_risk_score_25
+      : topInfo
+        ? (topInfo.iso_risk_score_25 ?? infoMaxL * infoMaxC)
+        : 0;
+  const infoMatrixLevel =
+    report.info_iso_risk_score_25 &&
+    report.info_iso_risk_score_25 > 0 &&
+    report.info_iso_matrix_level
+      ? report.info_iso_matrix_level
+      : topInfo
+        ? resolveIsoLevel(topInfo)
+        : "Çok Düşük";
   const infoPct = Math.min(100, Math.round((infoRisk25 / 25) * 100));
 
   const blocks: HTMLDivElement[] = [];
@@ -645,9 +676,10 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     `),
   );
 
-  // 5. Bölüm 1: Zafiyet Bulguları (ISO/IEC 27005 Risk Değerlendirmesi)
+  // 5. Bölüm 1: Zafiyet Bulguları (keepWithNext = true -> başlık sayfa sonunda yalnız kalmaz)
   blocks.push(
-    createBlock(`
+    createBlock(
+      `
       <div style="border-bottom:2px solid #0f172a;padding-bottom:4px;margin-top:4px;">
         <div style="font-size:12.5px;font-weight:800;color:#0f172a;">
           1. Zafiyet Bulguları — ISO/IEC 27005 Risk Değerlendirmesi (${actionableFindings.length})
@@ -658,7 +690,9 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
             : ""
         }
       </div>
-    `),
+    `,
+      true,
+    ),
   );
 
   if (actionableFindings.length === 0) {
@@ -675,15 +709,18 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     });
   }
 
-  // 6. Bölüm 2: Bilgilendirme & Saldırı Yüzeyi Sıralaması (2. ISO 0–25)
+  // 6. Bölüm 2: Bilgilendirme & Saldırı Yüzeyi Sıralaması (keepWithNext = true -> tablosundan kopmaz)
   blocks.push(
-    createBlock(`
+    createBlock(
+      `
       <div style="border-bottom:2px solid #0284c7;padding-bottom:4px;margin-top:4px;">
         <div style="font-size:12.5px;font-weight:800;color:#0369a1;">
           2. Bilgilendirme &amp; Saldırı Yüzeyi Sıralaması (${infoFindings.length}) — En Yüksek: ${infoRisk25}/25 (${esc(infoMatrixLevel)})
         </div>
       </div>
-    `),
+    `,
+      true,
+    ),
   );
 
   if (infoFindings.length === 0) {
@@ -901,15 +938,27 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     measureHost.style.cssText = "width:190mm;box-sizing:border-box;background:#ffffff;";
     sandbox.appendChild(measureHost);
 
+    const heights: number[] = [];
+    for (const block of blocks) {
+      measureHost.appendChild(block);
+      heights.push(Math.ceil(block.getBoundingClientRect().height) + 10);
+    }
+
     const pages: HTMLDivElement[][] = [[]];
     let currentHeight = 0;
 
-    for (const block of blocks) {
-      measureHost.appendChild(block);
-      const rect = block.getBoundingClientRect();
-      const blockHeight = Math.ceil(rect.height) + 10;
+    for (let i = 0; i < blocks.length; i += 1) {
+      const block = blocks[i];
+      const blockHeight = heights[i];
+      const keepNextHeight =
+        block.dataset.keepWithNext === "1" && i + 1 < blocks.length
+          ? Math.min(heights[i + 1], maxBodyHeightPx - blockHeight)
+          : 0;
 
-      if (currentHeight > 0 && currentHeight + blockHeight > maxBodyHeightPx) {
+      if (
+        currentHeight > 0 &&
+        currentHeight + blockHeight + keepNextHeight > maxBodyHeightPx
+      ) {
         pages.push([block]);
         currentHeight = blockHeight;
       } else {
