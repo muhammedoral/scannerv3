@@ -22,8 +22,10 @@ from app.gemini_analysis import (
     analyze_engine_results,
     canonical_finding_key,
     collect_detected_stack,
-    compute_iso27005_score,
+    is_known_false_positive,
+    mask_tool_names,
 )
+from app.iso_scoring import enrich_and_score_findings, normalize_sector_profile
 from app.models import Scan, ScanReport, utc_now
 from app.notifier import send_scan_notification
 from app.passive_checks import check_lab_http_and_headers
@@ -111,6 +113,7 @@ def _build_deduped_fallback(
     engine_results: list[EngineResult],
     target_url: str,
     reason: str,
+    sector_profile: str = "general",
 ) -> dict[str, object]:
     seen: dict[str, dict[str, object]] = {}
     for eng in sorted(engine_results, key=lambda e: e.tool_name):
@@ -119,12 +122,15 @@ def _build_deduped_fallback(
             key=lambda f: (-_SEVERITY_RANK.get(f.severity, 1), f.finding_id, f.title),
         )
         for f in sorted_findings:
+            if is_known_false_positive(f):
+                continue
             key, tr_title = canonical_finding_key(
                 f.title,
                 f.description,
                 f.evidence,
             )
             eff_sev = f.severity
+            safe_desc = mask_tool_names(f.description)
             if key in seen:
                 desc = str(seen[key]["description"])
                 note = "Birden fazla analiz aşaması tarafından doğrulandı."
@@ -136,24 +142,24 @@ def _build_deduped_fallback(
                 continue
 
             seen[key] = {
-                "title": tr_title or f.title,
+                "title": tr_title or mask_tool_names(f.title),
                 "severity": eff_sev,
-                "owasp_category": "N/A (Bilgilendirme)" if eff_sev == "info" else "Güvenlik Bulgusu",
+                "owasp_category": "N/A" if eff_sev == "info" else "A05:2021 - Security Misconfiguration",
                 "source_tool": eng.tool_name,
                 "location": f.url or target_url,
-                "threat_scenario": f.description,
-                "impact": f.description,
-                "risk_likelihood": "Düşük" if eff_sev in {"info", "low"} else "Orta",
-                "confidentiality_impact": "Düşük" if eff_sev in {"low", "info"} else "Orta",
-                "integrity_impact": "Düşük" if eff_sev in {"low", "info"} else "Orta",
+                "threat_scenario": safe_desc,
+                "impact": safe_desc,
+                "risk_likelihood": "Düşük" if eff_sev in {"info", "low", "unknown"} else "Orta",
+                "confidentiality_impact": "Yok" if eff_sev == "info" else ("Düşük" if eff_sev == "low" else "Orta"),
+                "integrity_impact": "Yok" if eff_sev == "info" else ("Düşük" if eff_sev == "low" else "Orta"),
                 "availability_impact": "Yok",
                 "business_continuity_impact": "İnceleme gerektirir.",
-                "risk_rationale": f.description,
+                "risk_rationale": safe_desc,
                 "risk_treatment": "Kabul" if eff_sev == "info" else "Azaltma",
-                "description": f.description,
+                "description": safe_desc,
                 "short_term_actions": ["İlgili bulguyu doğrulayıp yapılandırmayı gözden geçirin."],
                 "long_term_actions": ["Düzenli güvenlik taraması ve yama yönetimi uygulayın."],
-                "remediation_code": "// İlgili servis veya uygulama yapılandırmasını güncelleyin.",
+                "remediation_code": "# İlgili servis veya uygulama yapılandırmasını güncelleyin.",
             }
 
     items = sorted(
@@ -163,17 +169,19 @@ def _build_deduped_fallback(
             str(item["title"]).lower(),
         ),
     )[:40]
-    score, risk_level = compute_iso27005_score(items)
+    enriched_items, iso_summary = enrich_and_score_findings(
+        items, sector_profile=sector_profile
+    )
     return {
-        "security_score": score,
-        "iso_27005_risk_level": risk_level,
+        **iso_summary,
         "detected_stack": collect_detected_stack(engine_results),
         "executive_summary": (
             f"Yapay zekâ analiz aşaması tamamlanamadı ({reason}); "
-            "tekilleştirilmiş bulgular ve ISO/IEC 27005 risk skoru aşağıda listelendi."
+            "tekilleştirilmiş bulgular, ISO/IEC 27005:2022 5×5 risk skoru ve ayrı "
+            "Bilgi/Maruziyet skoru aşağıda listelendi."
         ),
         "finding_locations_summary": None,
-        "findings": items,
+        "findings": enriched_items,
     }
 
 
@@ -191,6 +199,7 @@ def prepare_scan(
             return
 
         recipient = scan.notify_email
+        sector_profile = normalize_sector_profile(getattr(scan, "sector_profile", "general"))
         scan.status = "running"
         scan.progress = 5
         scan.message = "Tarama işi arka plan worker'ı tarafından alındı; güvenlik denetimi başlatılıyor."
@@ -253,7 +262,7 @@ def prepare_scan(
                 return
 
             scan.progress = 96
-            scan.message = "Son Aşama — Bulgular analiz ediliyor ve çözüm kodlu Türkçe rapor hazırlanıyor."
+            scan.message = "Son Aşama — ISO/IEC 27005:2022 risk matrisi, sektörel uyum ve çözüm kodlu rapor hazırlanıyor."
             scan.updated_at = utc_now()
             session.commit()
 
@@ -261,11 +270,15 @@ def prepare_scan(
                 analysis_result = analyze_engine_results(
                     engine_results,
                     target_url=allowed_target,
+                    sector_profile=sector_profile,
                 )
-                score, risk_level = compute_iso27005_score(analysis_result.findings)
                 analysis_payload = analysis_result.model_dump(mode="json")
-                analysis_payload["security_score"] = score
-                analysis_payload["iso_27005_risk_level"] = risk_level
+                enriched_findings, iso_summary = enrich_and_score_findings(
+                    analysis_payload.get("findings", []),
+                    sector_profile=sector_profile,
+                )
+                analysis_payload["findings"] = enriched_findings
+                analysis_payload.update(iso_summary)
             except GeminiAnalysisError as exc:
                 logger.warning(
                     "%s analysis failed for scan %s: %s — deduped fallback generated.",
@@ -273,7 +286,12 @@ def prepare_scan(
                     scan_id,
                     exc,
                 )
-                analysis_payload = _build_deduped_fallback(engine_results, allowed_target, str(exc))
+                analysis_payload = _build_deduped_fallback(
+                    engine_results,
+                    allowed_target,
+                    str(exc),
+                    sector_profile=sector_profile,
+                )
 
             if _is_scan_cancelled(session, scan):
                 return
@@ -294,10 +312,11 @@ def prepare_scan(
             report["scan_id"] = scan.id
             report["target_url"] = allowed_target
             report["scan_mode"] = "lab" if is_lab_target else "public"
+            report["sector_profile"] = sector_profile
             session.add(ScanReport(scan_id=scan.id, results=report))
             scan.status = "completed"
             scan.progress = 100
-            scan.message = "Denetim tamamlandı: Kod çözümlü Türkçe PDF rapor ve ham analiz çıktıları hazır."
+            scan.message = "Denetim tamamlandı: ISO/IEC 27005 rapor, bilgi maruziyet skoru ve güvenli yama paneli hazır."
             scan.updated_at = utc_now()
             session.commit()
 

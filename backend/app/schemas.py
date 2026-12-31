@@ -1,22 +1,22 @@
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from app.engines.base import EngineResult
+from app.iso_scoring import (
+    ISO_27005_2022_METHODOLOGY,
+    SectorProfile,
+    enrich_and_score_findings,
+)
 
 RiskLevel = Literal["Düşük", "Orta", "Yüksek", "Kritik"]
 RiskLikelihood = Literal["Düşük", "Orta", "Yüksek"]
 ImpactLevel = Literal["Yok", "Düşük", "Orta", "Yüksek", "Belirsiz"]
+ConfigTypeLiteral = Literal["caddyfile", "nginx", "htaccess", "vercel"]
 
-ISO_27005_RISK_METHOD = (
-    "Proje risk matrisi: kanıtla desteklenen olasılık (1–3) ile gizlilik, bütünlük "
-    "ve erişilebilirlik etkilerinin en yükseği (0–3; kanıt yetersizse ihtiyatlı olarak "
-    "Orta=2) çarpılır. 0–2 Düşük, 3–4 Orta, 5–6 Yüksek, 7–9 Kritik olarak "
-    "sınıflandırılır. Bu proje matrisi ISO/IEC 27005 risk değerlendirme yaklaşımını "
-    "uygular; standart tek bir evrensel formül dayatmaz."
-)
+ISO_27005_RISK_METHOD = ISO_27005_2022_METHODOLOGY
 
 _LIKELIHOOD_POINTS: dict[RiskLikelihood, int] = {"Düşük": 1, "Orta": 2, "Yüksek": 3}
 _IMPACT_POINTS: dict[ImpactLevel, int] = {
@@ -75,6 +75,7 @@ class DomainChallengeResponse(BaseModel):
 class ScanCreateRequest(BaseModel):
     domain_id: str
     authorization_confirmed: bool
+    sector_profile: SectorProfile = "general"
 
 
 class LabChallengeRequest(BaseModel):
@@ -88,6 +89,7 @@ class ScanResponse(BaseModel):
     id: str
     domain_id: str
     target_url: str
+    sector_profile: SectorProfile = "general"
     status: str
     progress: int
     message: str
@@ -197,6 +199,21 @@ class AIAnalysisFinding(BaseModel):
     long_term_actions: list[str] = Field(min_length=1, max_length=8)
     remediation_code: str = Field(min_length=1, max_length=12_000)
 
+    # ISO/IEC 27001/27002/27005:2022 + Sektörel + Bilgi Ayrımı + Güvenli Yama alanları
+    is_informational: bool = False
+    iso_likelihood_5: int = Field(default=2, ge=1, le=5)
+    iso_consequence_5: int = Field(default=2, ge=1, le=5)
+    iso_matrix_level: str = "Düşük"
+    iso_acceptance_decision: str = "Kabul Edilebilir"
+    iso_acceptance_color: Literal["green", "amber", "red"] = "green"
+    iso_controls: list[str] = Field(default_factory=list)
+    sector_controls: list[str] = Field(default_factory=list)
+    info_exposure_tier: str | None = None
+    info_penalty: int = 0
+    auto_patchable: bool = False
+    patch_rule_id: str | None = None
+    patch_scope_note: str | None = None
+
     @computed_field
     @property
     def risk_score(self) -> int:
@@ -225,10 +242,11 @@ def _severity_distribution_for(
 def _priority_action_plan_for(
     findings: Sequence[AIAnalysisFinding],
 ) -> list[PriorityAction]:
+    actionable = [f for f in findings if f.severity != "info"]
     ranked_findings = sorted(
-        enumerate(findings),
+        enumerate(actionable or list(findings)),
         key=lambda item: (
-            item[1].risk_score,
+            item[1].iso_likelihood_5 * item[1].iso_consequence_5,
             _SEVERITY_POINTS[item[1].severity],
             -item[0],
         ),
@@ -296,12 +314,24 @@ class AIAnalysisResult(BaseModel):
     false_positive_candidates: list[CorrelatedFinding] = Field(default_factory=list, max_length=500)
     correlation_summary: CorrelationSummary = Field(default_factory=CorrelationSummary)
 
+    sector_profile: SectorProfile = "general"
+    sector_profile_label: str = "Genel (ISO 27001/27002/27005)"
+    applied_standards: list[str] = Field(default_factory=list)
+    risk_appetite: str = "Dengeli"
+    info_exposure_score: int = Field(default=100, ge=0, le=100)
+    info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] = "Düşük"
+    actionable_findings_count: int = 0
+    info_findings_count: int = 0
+    auto_patchable_count: int = 0
+    iso_matrix_summary: dict[str, Any] = Field(default_factory=dict)
+
     @computed_field
     @property
     def iso_27005_risk_level(self) -> RiskLevel:
-        if not self.findings:
+        actionable = [f for f in self.findings if f.severity != "info"]
+        if not actionable:
             return "Düşük"
-        return max(self.findings, key=lambda finding: finding.risk_score).risk_level
+        return max(actionable, key=lambda finding: finding.risk_score).risk_level
 
     @computed_field
     @property
@@ -332,6 +362,10 @@ class ScanReportResponse(BaseModel):
     scan_id: str
     target_url: str
     scan_mode: Literal["public", "external", "lab"] = "public"
+    sector_profile: SectorProfile = "general"
+    sector_profile_label: str = "Genel (ISO 27001/27002/27005)"
+    applied_standards: list[str] = Field(default_factory=list)
+    risk_appetite: str = "Dengeli"
     checked_at: datetime
     checked_ip: str | None
     http_status: int | None
@@ -341,6 +375,12 @@ class ScanReportResponse(BaseModel):
     engines: list[EngineResult] = Field(default_factory=list)
     security_score: int | None = Field(default=None, ge=0, le=100)
     iso_27005_risk_level: Literal["Düşük", "Orta", "Yüksek", "Kritik"] | None = None
+    info_exposure_score: int | None = Field(default=None, ge=0, le=100)
+    info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] | None = None
+    actionable_findings_count: int = 0
+    info_findings_count: int = 0
+    auto_patchable_count: int = 0
+    iso_matrix_summary: dict[str, Any] = Field(default_factory=dict)
     executive_summary: str | None = Field(default=None, max_length=5_000)
     finding_locations_summary: str | None = Field(default=None, max_length=3_000)
     risk_assessment_methodology: str = ISO_27005_RISK_METHOD
@@ -356,14 +396,83 @@ class ScanReportResponse(BaseModel):
 
     @model_validator(mode="after")
     def populate_legacy_risk_summaries(self) -> "ScanReportResponse":
+        # Eski kayıtlar veya ISO alanları eksik raporlar için otomatik kalibrasyon
+        if self.findings and (
+            self.info_exposure_score is None or not self.iso_matrix_summary
+        ):
+            raw_dicts = [f.model_dump() for f in self.findings]
+            enriched, iso_summary = enrich_and_score_findings(
+                raw_dicts, sector_profile=self.sector_profile
+            )
+            self.findings = [ScanReportFinding.model_validate(item) for item in enriched]
+            self.sector_profile = iso_summary["sector_profile"]
+            self.sector_profile_label = iso_summary["sector_profile_label"]
+            self.applied_standards = iso_summary["applied_standards"]
+            self.risk_appetite = iso_summary["risk_appetite"]
+            if self.security_score is None:
+                self.security_score = iso_summary["security_score"]
+            self.iso_27005_risk_level = iso_summary["iso_27005_risk_level"]
+            self.info_exposure_score = iso_summary["info_exposure_score"]
+            self.info_exposure_level = iso_summary["info_exposure_level"]
+            self.actionable_findings_count = iso_summary["actionable_findings_count"]
+            self.info_findings_count = iso_summary["info_findings_count"]
+            self.auto_patchable_count = iso_summary["auto_patchable_count"]
+            self.iso_matrix_summary = iso_summary["iso_matrix_summary"]
+
         if self.severity_distribution is None:
             self.severity_distribution = _severity_distribution_for(self.findings)
         if not self.priority_action_plan:
             self.priority_action_plan = _priority_action_plan_for(self.findings)
         if self.iso_27005_risk_level is None:
-            self.iso_27005_risk_level = (
-                max(self.findings, key=lambda finding: finding.risk_score).risk_level
-                if self.findings
-                else "Düşük"
-            )
+            self.iso_27005_risk_level = "Düşük"
+        if self.info_exposure_score is None:
+            self.info_exposure_score = 100
+        if self.info_exposure_level is None:
+            self.info_exposure_level = "Düşük"
         return self
+
+
+# ================== YAPILANDIRMA YAMA & ROLLBACK ŞEMALARI ==================
+
+class SafePatchRuleInfo(BaseModel):
+    id: str
+    title: str
+    iso_control: str
+    header_name: str
+    header_value: str
+    description: str
+
+
+class ConfigUploadRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=128)
+    config_type: ConfigTypeLiteral | None = None
+    content: str = Field(min_length=1, max_length=131_072)
+
+
+class ConfigPatchRequest(BaseModel):
+    base_revision_id: str
+    rule_ids: list[str] = Field(min_length=1, max_length=20)
+
+
+class ConfigRevisionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    scan_id: str
+    filename: str
+    config_type: str
+    version_number: int
+    action_type: Literal["original", "patched", "rollback"]
+    parent_revision_id: str | None = None
+    sha256_hash: str
+    applied_rules: list[str] = Field(default_factory=list)
+    diff_text: str = ""
+    content: str
+    created_at: datetime
+
+
+class ConfigWorkspaceResponse(BaseModel):
+    scan_id: str
+    recommended_rules: list[SafePatchRuleInfo] = Field(default_factory=list)
+    all_safe_rules: list[SafePatchRuleInfo] = Field(default_factory=list)
+    revisions: list[ConfigRevisionResponse] = Field(default_factory=list)

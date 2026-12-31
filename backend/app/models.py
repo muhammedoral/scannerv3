@@ -41,6 +41,7 @@ class Scan(Base):
     domain_id: Mapped[str] = mapped_column(ForeignKey("domains.id"), index=True)
     target_url: Mapped[str] = mapped_column(String(512))
     notify_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    sector_profile: Mapped[str] = mapped_column(String(32), default="general")
     authorization_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
     progress: Mapped[int] = mapped_column(Integer, default=0)
@@ -60,6 +61,30 @@ class ScanReport(Base):
         ForeignKey("scans.id", ondelete="CASCADE"), primary_key=True
     )
     results: Mapped[dict] = mapped_column(JSON)
+
+
+class ConfigRevision(Base):
+    """ISO/IEC 27002:2022 Madde 8.8, 8.13, 8.19 ve 8.32 uyumlu yapılandırma yedek & sürüm kaydı."""
+
+    __tablename__ = "config_revisions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    scan_id: Mapped[str] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), index=True
+    )
+    domain_id: Mapped[str] = mapped_column(
+        ForeignKey("domains.id", ondelete="CASCADE"), index=True
+    )
+    filename: Mapped[str] = mapped_column(String(128))
+    config_type: Mapped[str] = mapped_column(String(32))
+    version_number: Mapped[int] = mapped_column(Integer, default=1)
+    action_type: Mapped[str] = mapped_column(String(24), default="original")
+    parent_revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    sha256_hash: Mapped[str] = mapped_column(String(64))
+    applied_rules: Mapped[list] = mapped_column(JSON, default=list)
+    diff_text: Mapped[str] = mapped_column(Text, default="")
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
 
 
 class AuditLog(Base):
