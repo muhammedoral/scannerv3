@@ -956,8 +956,11 @@ def enrich_and_score_findings(
     enriched.sort(
         key=lambda x: (
             1 if x.get("is_informational") else 0,
+            -color_priority.get(str(x.get("iso_acceptance_color", "green")), 1),
             -ISO_LEVEL_RANK.get(x.get("iso_matrix_level", "Çok Düşük"), 1),
             -int(x.get("iso_risk_score_25", 0)),
+            -int(x.get("iso_likelihood_5", 0)),
+            -int(x.get("iso_consequence_5", 0)),
             str(x.get("title", "")).lower(),
         )
     )
