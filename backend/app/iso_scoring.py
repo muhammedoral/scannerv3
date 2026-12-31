@@ -24,8 +24,10 @@ ISO_27005_2022_METHODOLOGY = (
     "(TLS ve HTTP güvenlik başlıkları) dikkate alınarak belirlenir. Asimetrik Tablo A.3 matrisinden "
     "Risk Düzeyi (Çok Düşük, Düşük, Orta, Yüksek, Çok Yüksek), Tablo A.6 uyarınca 3 renkli Kabul "
     "Kararı (Yeşil/Sarı/Kırmızı), önerilen ISO/IEC 27002:2022 kontrolleri sonrası Artık Risk "
-    "(Residual Risk) ve Ek A Uygulanabilirlik Bildirgesi (SoA) üretilir. Bilgilendirme (info) "
-    "kayıtları ana 5×5 matrise dahil edilmeden ayrı 1–5 Maruziyet ölçeğinde değerlendirilir."
+    "(Residual Risk) ve Ek A Uygulanabilirlik Bildirgesi (SoA) üretilir. Henüz doğrudan istismar "
+    "edilmemiş ancak ileride tehdide dönüşebilecek bilgilendirme (info) kayıtları, ana zafiyet "
+    "matrisine karıştırılmadan ayrı bir 2. ISO 5×5 (0–25, Olasılık × Sonuç/Etki) olası tehdit "
+    "senaryosu hesaplamasıyla puanlanıp öncelik sırasına dizilir."
 )
 
 ASSET_CRITICALITY_META: dict[AssetCriticality, dict[str, Any]] = {
@@ -458,28 +460,31 @@ def classify_finding_context(
     return "vuln", ["ISO 27002 A.8.8", "ISO 27002 A.8.9"], None, None
 
 
-def classify_info_exposure(
+def score_info_iso_5x5(
     title: str,
     description: str = "",
     location: str = "",
+    *,
     info_boost: int = 0,
-) -> tuple[Literal["Düşük Maruziyet", "Orta Maruziyet", "Yüksek Maruziyet"], int]:
-    """Bilgi kayıtları için ayrı 1–5 Maruziyet Ölçeği döndürür."""
+    criticality: AssetCriticality = "standard",
+) -> tuple[int, int, int, IsoRiskLevel]:
+    """Bilgilendirme kayıtları için olası tehdit senaryosu (2. ISO 5×5 / 0–25) puanlaması."""
     blob = _fold(f"{title} {description} {location}")
     if any(_fold(n) in blob for n in _INFO_LEVEL_4_NEEDLES):
-        scale = min(5, 4 + info_boost)
+        like, cons = 3, min(5, 4 + info_boost)
     elif any(_fold(n) in blob for n in _INFO_LEVEL_3_NEEDLES):
-        scale = min(5, 3 + info_boost)
+        like, cons = 3, min(5, 3 + info_boost)
     elif any(_fold(n) in blob for n in _INFO_LEVEL_2_NEEDLES):
-        scale = 2
+        like, cons = 2, min(5, 2 + info_boost)
     else:
-        scale = 1
+        like, cons = 1, 1
 
-    if scale >= 4:
-        return "Yüksek Maruziyet", scale
-    if scale == 3:
-        return "Orta Maruziyet", scale
-    return "Düşük Maruziyet", scale
+    if criticality == "critical" and (like > 1 or cons > 1):
+        cons = min(5, cons + 1)
+
+    score_25 = like * cons
+    level: IsoRiskLevel = ISO_27005_TABLE_A3[like][cons]
+    return like, cons, score_25, level
 
 
 def _base_iso_5x5_for_finding(category: str, raw_signal: str) -> tuple[int, int]:
@@ -718,10 +723,8 @@ def enrich_and_score_findings(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """
     Tek Düzlem Saf ISO/IEC 27005:2022 Risk Motoru:
-    - Olasılık (1–5, Tablo A.2) × Sonuç / Etki (1–5, Tablo A.1) = Risk Düzeyi (Tablo A.3: Çok Düşük..Çok Yüksek)
-    - Kabul Kararı (Tablo A.6: Yeşil / Sarı / Kırmızı)
-    - Artık Risk (Md. 8.6.3) + Ek A SoA (ISO 27001 Md. 6.1.3 d)
-    - Bilgi (info) kayıtları ana matristen tamamen ayrı 1–5 Maruziyet ölçeğinde değerlendirilir.
+    - Aktif zafiyetler: Olasılık (1–5, Tablo A.2) × Sonuç / Etki (1–5, Tablo A.1) = 1–25 + Tablo A.3 Risk Düzeyi + Tablo A.6 Kabul Kararı + Artık Risk.
+    - Bilgi (info) kayıtları: Ana matrise karıştırılmadan ayrı 2. ISO 5×5 (0–25) olası tehdit senaryosu puanlaması ve sıralaması.
     """
     profile, eff_risk_owner, criticality, eff_pii_role = resolve_sector_context(
         sector_profile,
@@ -763,7 +766,9 @@ def enrich_and_score_findings(
     enriched: list[dict[str, Any]] = []
     matrix_grid: list[list[int]] = [[0 for _ in range(5)] for _ in range(5)]
     residual_matrix_grid: list[list[int]] = [[0 for _ in range(5)] for _ in range(5)]
+    info_matrix_grid: list[list[int]] = [[0 for _ in range(5)] for _ in range(5)]
     matrix_counts: dict[str, int] = {lvl: 0 for lvl in ISO_RISK_LEVELS}
+    info_matrix_counts: dict[str, int] = {lvl: 0 for lvl in ISO_RISK_LEVELS}
     acceptance_counts: dict[str, int] = {"red": 0, "amber": 0, "green": 0}
     info_tier_counts: dict[str, int] = {
         "Yüksek Maruziyet": 0,
@@ -791,6 +796,14 @@ def enrich_and_score_findings(
     worst_res_acc_decision = "Kabul Edilebilir"
 
     max_info_scale_5 = 0
+    worst_info_rank = 0
+    worst_info_score_25 = 0
+    worst_info_like = 0
+    worst_info_cons = 0
+    worst_info_level: IsoRiskLevel = "Çok Düşük"
+    worst_info_acc_color: Literal["green", "amber", "red"] = "green"
+    worst_info_acc_decision = "Kabul Edilebilir"
+
     color_priority = {"green": 1, "amber": 2, "red": 3}
 
     for raw in findings:
@@ -830,33 +843,63 @@ def enrich_and_score_findings(
 
         if is_info_flag:
             info_count += 1
-            tier, scale_5 = classify_info_exposure(title, desc, loc, info_boost=info_boost)
-            max_info_scale_5 = max(max_info_scale_5, scale_5)
-            info_tier_counts[tier] += 1
+            info_like, info_cons, info_score_25, info_level = score_info_iso_5x5(
+                title,
+                desc,
+                loc,
+                info_boost=info_boost,
+                criticality=criticality,
+            )
+            info_decision, info_color = _acceptance_decision(info_level, profile, category)
 
-            info_like = 1 if scale_5 <= 2 else 2
-            info_matrix_level: IsoRiskLevel = "Çok Düşük" if scale_5 <= 2 else "Düşük"
+            info_matrix_grid[info_like - 1][info_cons - 1] += 1
+            info_matrix_counts[info_level] += 1
+            max_info_scale_5 = max(max_info_scale_5, info_cons)
+
+            if info_level in {"Yüksek", "Çok Yüksek"}:
+                info_tier_counts["Yüksek Maruziyet"] += 1
+            elif info_level == "Orta":
+                info_tier_counts["Orta Maruziyet"] += 1
+            else:
+                info_tier_counts["Düşük Maruziyet"] += 1
+
+            info_rank = ISO_LEVEL_RANK[info_level]
+            if (info_rank, info_score_25, color_priority[info_color]) > (
+                worst_info_rank,
+                worst_info_score_25,
+                color_priority[worst_info_acc_color],
+            ):
+                worst_info_rank = info_rank
+                worst_info_score_25 = info_score_25
+                worst_info_like = info_like
+                worst_info_cons = info_cons
+                worst_info_level = info_level
+                worst_info_acc_color = info_color
+                worst_info_acc_decision = info_decision
+
+            res_like = 1
+            res_cons = max(1, info_cons - (2 if auto_patchable else 1))
+            res_25 = res_like * res_cons
+            res_lvl: IsoRiskLevel = ISO_27005_TABLE_A3[res_like][res_cons]
 
             item["is_informational"] = True
             item["severity"] = "info"
-            item["info_exposure_tier"] = tier
-            item["info_exposure_scale_5"] = scale_5
-            item["info_penalty"] = scale_5
+            item["info_exposure_tier"] = info_level
+            item["info_exposure_scale_5"] = info_cons
+            item["info_penalty"] = info_score_25
             item["iso_likelihood_5"] = info_like
-            item["iso_consequence_5"] = scale_5
+            item["iso_consequence_5"] = info_cons
             item["iso_likelihood_label"] = LIKELIHOOD_LABELS[info_like]
-            item["iso_consequence_label"] = CONSEQUENCE_LABELS[scale_5]
+            item["iso_consequence_label"] = CONSEQUENCE_LABELS[info_cons]
             item["risk_likelihood"] = LIKELIHOOD_SHORT_LABELS[info_like]
-            item["iso_risk_score_25"] = info_like * scale_5
-            item["iso_matrix_level"] = info_matrix_level
-            item["iso_acceptance_decision"] = f"Bilgilendirme — {tier} ({scale_5}/5)"
-            item["iso_acceptance_color"] = (
-                "red" if scale_5 >= 4 else ("amber" if scale_5 == 3 else "green")
-            )
-            item["residual_likelihood_5"] = 1
-            item["residual_consequence_5"] = max(1, scale_5 - (2 if auto_patchable else 1))
-            item["residual_risk_score_25"] = item["residual_consequence_5"]
-            item["residual_matrix_level"] = "Çok Düşük"
+            item["iso_risk_score_25"] = info_score_25
+            item["iso_matrix_level"] = info_level
+            item["iso_acceptance_decision"] = info_decision
+            item["iso_acceptance_color"] = info_color
+            item["residual_likelihood_5"] = res_like
+            item["residual_consequence_5"] = res_cons
+            item["residual_risk_score_25"] = res_25
+            item["residual_matrix_level"] = res_lvl
             item["residual_acceptance_decision"] = "Kabul Edilebilir"
             item["residual_acceptance_color"] = "green"
             enriched.append(item)
@@ -952,7 +995,10 @@ def enrich_and_score_findings(
         item["residual_acceptance_color"] = res_color
         enriched.append(item)
 
-    # ISO/IEC 27005:2022 Ek A Tablo A.3 öncelik sırasına göre sırala (en yüksek risk üstte, bilgi altta)
+    # ISO/IEC 27005:2022 Md. 7.4.2 & 8.6.1 öncelik sırası:
+    # 1) Aktif zafiyetler üstte, bilgi kayıtları kendi içinde ayrı sıralı
+    # 2) Kabul Kararı (Kırmızı > Sarı > Yeşil)  3) Tablo A.3 Risk Düzeyi
+    # 4) 0–25 Puan  5) Gerçekleşme Olasılığı  6) Sonuç / Etki
     enriched.sort(
         key=lambda x: (
             1 if x.get("is_informational") else 0,
@@ -966,10 +1012,11 @@ def enrich_and_score_findings(
     )
 
     overall_iso_level: IsoRiskLevel = worst_matrix_level if actionable_count > 0 else "Çok Düşük"
+    overall_info_level: IsoRiskLevel = worst_info_level if info_count > 0 else "Çok Düşük"
 
-    if max_info_scale_5 >= 4:
+    if overall_info_level in {"Yüksek", "Çok Yüksek"}:
         info_exposure_level: Literal["Düşük", "Orta", "Yüksek"] = "Yüksek"
-    elif max_info_scale_5 == 3:
+    elif overall_info_level == "Orta":
         info_exposure_level = "Orta"
     else:
         info_exposure_level = "Düşük"
@@ -1006,7 +1053,13 @@ def enrich_and_score_findings(
         "residual_iso_matrix_level": worst_res_matrix_level,
         "residual_iso_acceptance_color": worst_res_acc_color,
         "residual_iso_acceptance_decision": worst_res_acc_decision,
-        # Ayrı 1–5 Bilgi & Maruziyet Ölçeği
+        # Ayrı 2. ISO 0–25 Bilgi & Maruziyet Hesabı (Olası Tehdit Senaryosu)
+        "info_iso_risk_score_25": worst_info_score_25,
+        "info_iso_max_likelihood_5": worst_info_like,
+        "info_iso_max_consequence_5": worst_info_cons,
+        "info_iso_matrix_level": overall_info_level,
+        "info_iso_acceptance_color": worst_info_acc_color,
+        "info_iso_acceptance_decision": worst_info_acc_decision,
         "info_exposure_score": None,
         "info_exposure_scale_5": max_info_scale_5,
         "info_exposure_level": info_exposure_level,
@@ -1022,6 +1075,8 @@ def enrich_and_score_findings(
             "residual_matrix_grid": residual_matrix_grid,
             "matrix_counts": matrix_counts,
             "acceptance_counts": acceptance_counts,
+            "info_matrix_grid": info_matrix_grid,
+            "info_matrix_counts": info_matrix_counts,
             "info_tier_counts": info_tier_counts,
         },
     }

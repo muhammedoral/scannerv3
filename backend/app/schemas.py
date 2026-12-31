@@ -20,6 +20,7 @@ ImpactLevel = Literal["Yok", "Düşük", "Orta", "Yüksek", "Belirsiz"]
 ConfigTypeLiteral = Literal["caddyfile", "nginx", "htaccess", "vercel"]
 
 ISO_27005_RISK_METHOD = ISO_27005_2022_METHODOLOGY
+_ACCEPTANCE_PRIORITY: dict[str, int] = {"green": 1, "amber": 2, "red": 3}
 
 
 class DomainChallengeRequest(BaseModel):
@@ -176,7 +177,7 @@ class AIAnalysisFinding(BaseModel):
     long_term_actions: list[str] = Field(min_length=1, max_length=8)
     remediation_code: str = Field(min_length=1, max_length=12_000)
 
-    # Tek Düzlem: ISO/IEC 27005:2022 5×5 Matris + Artık Risk + ISO 27701 + Ayrı 1–5 Bilgi
+    # Tek Düzlem: ISO/IEC 27005:2022 5×5 Matris + Artık Risk + ISO 27701 + 2. ISO 0–25 Bilgi
     is_informational: bool = False
     iso_likelihood_5: int = Field(default=2, ge=1, le=5)
     iso_consequence_5: int = Field(default=2, ge=1, le=5)
@@ -231,8 +232,11 @@ def _priority_action_plan_for(
     ranked_findings = sorted(
         enumerate(actionable),
         key=lambda item: (
+            _ACCEPTANCE_PRIORITY.get(item[1].iso_acceptance_color, 1),
             ISO_LEVEL_RANK.get(item[1].iso_matrix_level, 1),
             item[1].iso_risk_score_25,
+            item[1].iso_likelihood_5,
+            item[1].iso_consequence_5,
             -item[0],
         ),
         reverse=True,
@@ -435,11 +439,17 @@ class ScanReportResponse(BaseModel):
 
     @model_validator(mode="after")
     def ensure_pure_iso_27005(self) -> "ScanReportResponse":
-        # Eski kayıtlar veya 'unknown' / 'Kritik' kalıntısı barındıran raporları saf ISO 27005'e kalibre et
+        # Eski kayıtlar veya 0–25 bilgi puanı eksik raporları saf ISO 27005'e otomatik kalibre et
+        has_info_items = any(
+            (f.is_informational or f.severity == "info") for f in self.findings
+        )
         has_legacy_label = (
             not self.soa_entries
             or self.iso_27005_risk_level not in ISO_RISK_LEVELS
             or any((not f.is_informational and f.severity == "unknown") for f in self.findings)
+            or (has_info_items and self.info_iso_risk_score_25 == 0)
+            or (self.info_findings_count > 0 and self.info_iso_risk_score_25 == 0)
+            or (has_info_items and not self.iso_matrix_summary.get("info_matrix_counts"))
         )
         if self.findings and has_legacy_label:
             raw_dicts = [f.model_dump() for f in self.findings]
@@ -476,6 +486,12 @@ class ScanReportResponse(BaseModel):
             self.residual_iso_acceptance_color = iso_summary["residual_iso_acceptance_color"]
             self.residual_iso_acceptance_decision = iso_summary["residual_iso_acceptance_decision"]
             self.iso_27005_risk_level = iso_summary["iso_27005_risk_level"]
+            self.info_iso_risk_score_25 = iso_summary["info_iso_risk_score_25"]
+            self.info_iso_max_likelihood_5 = iso_summary["info_iso_max_likelihood_5"]
+            self.info_iso_max_consequence_5 = iso_summary["info_iso_max_consequence_5"]
+            self.info_iso_matrix_level = iso_summary["info_iso_matrix_level"]
+            self.info_iso_acceptance_color = iso_summary["info_iso_acceptance_color"]
+            self.info_iso_acceptance_decision = iso_summary["info_iso_acceptance_decision"]
             self.info_exposure_score = None
             self.info_exposure_scale_5 = iso_summary["info_exposure_scale_5"]
             self.info_exposure_level = iso_summary["info_exposure_level"]
