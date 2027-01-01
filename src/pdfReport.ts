@@ -382,7 +382,7 @@ function renderActionableCardHtml(f: PdfReportFinding, index: number): string {
           )
           .join("")}
         <span style="border:1px solid ${f.auto_patchable ? "#86efac" : "#cbd5e1"};background:${f.auto_patchable ? "#dcfce7" : "#f8fafc"};color:${f.auto_patchable ? "#166534" : "#475569"};border-radius:4px;padding:1.5px 6px;font-size:8.5px;font-weight:700;">
-          ${f.auto_patchable ? "Basit 1-Satır Yama Kapsamında (ISO 27002)" : "Kapsam Sınırı — Manuel Geliştirici Müdahalesi"}
+          ${f.auto_patchable ? "Basit 1-Satır Yama Kapsamında (ISO 27002)" : "Manuel Geliştirici Müdahalesi"}
         </span>
       </div>
 
@@ -676,7 +676,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     `),
   );
 
-  // 5. Bölüm 1: Zafiyet Bulguları (keepWithNext = true -> başlık sayfa sonunda yalnız kalmaz)
+  // 5. Bölüm 1: Zafiyet Bulguları (keepWithNext = true)
   blocks.push(
     createBlock(
       `
@@ -709,7 +709,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     });
   }
 
-  // 6. Bölüm 2: Bilgilendirme & Saldırı Yüzeyi Sıralaması (keepWithNext = true -> tablosundan kopmaz)
+  // 6. Bölüm 2: Bilgilendirme & Saldırı Yüzeyi Sıralaması (keepWithNext = true)
   blocks.push(
     createBlock(
       `
@@ -885,32 +885,7 @@ export async function exportBersezReportPdf(report: PdfReportData): Promise<void
     `),
   );
 
-  // 9. Gerçek Kapsam Sınırları vs. Mezuniyet Projesi (Faz 2) Yol Haritası
-  const boundariesHtml = (report.scope_boundaries ?? [])
-    .map((b) => `<li style="margin-bottom:2px;">${esc(b)}</li>`)
-    .join("");
-  const roadmapHtml = (report.future_roadmap ?? [])
-    .map((r) => `<li style="margin-bottom:2px;">${esc(r)}</li>`)
-    .join("");
-
-  if (boundariesHtml || roadmapHtml) {
-    blocks.push(
-      createBlock(`
-        <div style="display:flex;gap:10px;align-items:stretch;">
-          <div style="flex:1;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;padding:8px 10px;">
-            <div style="font-size:8.8px;font-weight:800;color:#0f172a;margin-bottom:4px;">GERÇEK KAPSAM SINIRLARI (MİMARİ / DOĞAL)</div>
-            <ul style="margin:0;padding-left:14px;font-size:8.8px;line-height:1.4;color:#334155;">${boundariesHtml}</ul>
-          </div>
-          <div style="flex:1;border:1px solid #bae6fd;border-radius:8px;background:#f0f9ff;padding:8px 10px;">
-            <div style="font-size:8.8px;font-weight:800;color:#0369a1;margin-bottom:4px;">MEZUNİYET PROJESİ (FAZ 2) YOL HARİTASI</div>
-            <ul style="margin:0;padding-left:14px;font-size:8.8px;line-height:1.4;color:#1e293b;">${roadmapHtml}</ul>
-          </div>
-        </div>
-      `),
-    );
-  }
-
-  // 10. Alt Sorumluluk Notu
+  // 9. Alt Sorumluluk Notu
   blocks.push(
     createBlock(`
       <div style="font-size:8.8px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:6px;line-height:1.42;">

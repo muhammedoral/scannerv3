@@ -116,7 +116,6 @@ type ConfigWorkspace = {
   revisions: ConfigRevision[];
 };
 
-const PROJECT_TITLE = "BERSEZ — ISO/IEC 27001·27002·27005 Güvenlik Paneli";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
 const ADMIN_STORAGE_KEY = "scannerv3-admin-key";
 const ACTIVE_SCAN_STORAGE_KEY = "scannerv3-active-scan";
@@ -179,20 +178,12 @@ const ENGINE_STATUS_TR: Record<EngineResult["status"], string> = {
   timed_out: "Zaman Aşımı",
 };
 
-const ENGINE_STATUS_DESC: Record<EngineResult["status"], string> = {
-  completed: "Analiz aşaması başarıyla tamamlandı.",
-  partial: "Analiz aşaması kısmi veriyle tamamlandı.",
-  failed: "Analiz aşaması tamamlanamadı; sonraki aşamalarla devam edildi.",
-  timed_out: "Analiz aşaması zaman aşımına uğradı; sonraki aşamalarla devam edildi.",
-};
-
 const ACTION_TYPE_TR: Record<ConfigRevision["action_type"], string> = {
   original: "v1 Orijinal Yedek",
   patched: "1-Satır Yama",
   rollback: "Eski Sürüme Dönüş",
 };
 
-// Tek Düzlem: ISO/IEC 27005:2022 Tablo A.3 Risk Düzeyi Renkleri
 const ISO_LEVEL_DARK_STYLES: Record<
   IsoRiskLevel,
   { bar: string; bg: string; border: string; color: string }
@@ -383,10 +374,6 @@ function normalizeUserTarget(rawInput: string): string {
   return parsed.hostname.toLowerCase();
 }
 
-function isValidEmailInput(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value);
-}
-
 function guessConfigType(filename: string): ConfigType {
   const lower = filename.toLowerCase();
   if (lower.includes("caddy")) return "caddyfile";
@@ -427,49 +414,6 @@ async function request<T>(
   }
 
   return body as T;
-}
-
-function formatReportText(report: ScanReport): string {
-  const date = new Date(report.checked_at).toLocaleString("tr-TR");
-  const isoDist = getIsoLevelDistribution(report);
-  const infoCount = report.findings.filter((f) => isInfoFinding(f)).length;
-  const findingsText = report.findings.length
-    ? report.findings
-        .map((f, i) => {
-          const lvl = resolveIsoLevel(f);
-          const tag = isInfoFinding(f)
-            ? `Bilgi · 2. ISO ${f.iso_risk_score_25 ?? "-"}/25 (${lvl})`
-            : `ISO 27005: ${lvl} (${f.iso_risk_score_25 ?? "-"}/25)`;
-          return (
-            `${i + 1}. ${f.title} [${tag}]\n` +
-            `   Mevcut Risk (ISO 5x5): O${f.iso_likelihood_5 ?? "-"}xE${f.iso_consequence_5 ?? "-"} = ${f.iso_risk_score_25 ?? "-"}/25 (${f.iso_matrix_level ?? "-"}) -> Artık Risk: ${f.residual_risk_score_25 ?? "-"}/25 (${f.residual_matrix_level ?? "-"})\n` +
-            `   Kabul Kararı: ${f.iso_acceptance_decision ?? "-"}\n` +
-            `   ISO Kontrolleri: ${[...(f.iso_controls ?? []), ...(f.sector_controls ?? [])].join(", ") || "-"}\n` +
-            `   OWASP: ${f.owasp_category} | Konum: ${f.location}\n` +
-            `   Tehdit: ${f.threat_scenario}\n` +
-            `   Sonuç / Etki: ${f.impact}\n` +
-            `   Çözüm Kodu:\n${f.remediation_code}\n`
-          );
-        })
-        .join("\n")
-    : "Raporlanan bulgu yok.";
-
-  return [
-    PROJECT_TITLE,
-    `Hedef: ${report.target_url}`,
-    `Profil: ${report.sector_profile_label ?? "Genel"} | Risk Sahibi: ${report.risk_owner ?? "Sistem Yöneticisi"} | Varlık: ${report.asset_criticality_label ?? "Standart"}`,
-    `Tarih: ${date}`,
-    `Mevcut Risk (ISO/IEC 27005:2022 5x5): ${report.iso_risk_score_25 ?? 0}/25 (${report.iso_matrix_level ?? "Çok Düşük"}) — ${report.iso_acceptance_decision ?? "Kabul Edilebilir"}`,
-    `Kontrol Sonrası Artık Risk: ${report.residual_iso_risk_score_25 ?? 0}/25 (${report.residual_iso_matrix_level ?? "Çok Düşük"})`,
-    `ISO 27005 Dağılımı: Çok Yüksek ${isoDist["Çok Yüksek"]} | Yüksek ${isoDist.Yüksek} | Orta ${isoDist.Orta} | Düşük ${isoDist.Düşük} | Çok Düşük ${isoDist["Çok Düşük"]}`,
-    `Bilgi & Maruziyet (2. ISO 0–25 Ölçeği): ${report.info_iso_risk_score_25 ?? 0}/25 (${report.info_iso_matrix_level ?? "Çok Düşük"} · ${infoCount} kayıt)`,
-    "",
-    "YÖNETİCİ ÖZETİ",
-    report.executive_summary ?? "Özet mevcut değil.",
-    "",
-    "BULGULAR",
-    findingsText,
-  ].join("\n");
 }
 
 function ShieldMark() {
@@ -530,7 +474,6 @@ export default function App() {
   const [authError, setAuthError] = useState("");
 
   const [address, setAddress] = useState("");
-  const [notifyEmail, setNotifyEmail] = useState("");
   const [sectorProfile, setSectorProfile] = useState<SectorProfile>("general");
 
   const [target, setTarget] = useState<TargetSession | null>(null);
@@ -586,7 +529,6 @@ export default function App() {
     setScan(null);
     setReport(null);
     setWorkspace(null);
-    setNotifyEmail("");
     setError("");
   }
 
@@ -624,7 +566,6 @@ export default function App() {
           JSON.stringify({
             scan: existingScan,
             domain: targetSession,
-            notifyEmail: notifyEmail.trim(),
             sectorProfile: existingScan.sector_profile ?? sectorProfile,
           }),
         );
@@ -644,13 +585,11 @@ export default function App() {
       const saved = JSON.parse(raw) as {
         scan: ScanJob;
         domain: TargetSession;
-        notifyEmail?: string;
         sectorProfile?: SectorProfile;
       };
       if (saved?.scan?.id && saved?.domain?.hostname) {
         setTarget(saved.domain);
         setAddress(saved.domain.hostname);
-        if (typeof saved.notifyEmail === "string") setNotifyEmail(saved.notifyEmail);
         if (saved.sectorProfile) setSectorProfile(saved.sectorProfile);
         setScan(saved.scan);
       }
@@ -685,7 +624,6 @@ export default function App() {
             JSON.stringify({
               scan: updatedScan,
               domain: target,
-              notifyEmail: notifyEmail.trim(),
               sectorProfile: updatedScan.sector_profile ?? sectorProfile,
             }),
           );
@@ -796,13 +734,6 @@ export default function App() {
 
   async function startScan() {
     if (!target || !authorizationConfirmed) return;
-    const trimmedEmail = notifyEmail.trim();
-    if (!trimmedEmail || !isValidEmailInput(trimmedEmail)) {
-      setError(
-        "PDF rapor ve ham verilerin iletilebilmesi için geçerli bir e-posta adresi girmelisiniz.",
-      );
-      return;
-    }
 
     setError("");
     setBusy(true);
@@ -817,7 +748,6 @@ export default function App() {
         body: JSON.stringify({
           domain_id: target.id,
           authorization_confirmed: true,
-          notify_email: trimmedEmail,
           sector_profile: sectorProfile,
         }),
       });
@@ -829,7 +759,6 @@ export default function App() {
         JSON.stringify({
           scan: createdScan,
           domain: target,
-          notifyEmail: trimmedEmail,
           sectorProfile,
         }),
       );
@@ -1048,37 +977,6 @@ export default function App() {
     );
   }
 
-  async function downloadSingleEngineArtifact(toolName: string) {
-    if (!report) return;
-    setError("");
-    try {
-      const ownerKey = target
-        ? sessionStorage.getItem(`scannerv3-owner:${target.hostname}`) ?? ""
-        : "";
-      const adminKey = sessionStorage.getItem(ADMIN_STORAGE_KEY) ?? "";
-      const path = `/api/v1/scans/${report.scan_id}/artifacts/${encodeURIComponent(toolName)}`;
-      const requestUrl = API_BASE_URL ? new URL(path, API_BASE_URL).toString() : path;
-      const response = await fetch(requestUrl, {
-        headers: {
-          ...(adminKey ? { "X-Admin-Key": adminKey } : {}),
-          ...(ownerKey ? { "X-Domain-Key": ownerKey } : {}),
-        },
-      });
-      if (!response.ok) throw new Error(`Ham çıktı indirilemedi (HTTP ${response.status}).`);
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `bersez-${report.scan_id.slice(0, 8)}-${toolName}-raw.json`;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Ham çıktı indirilemedi.");
-    }
-  }
-
   async function downloadAllArtifactsArchive() {
     if (!report) return;
     setArchiveBusy(true);
@@ -1126,21 +1024,6 @@ export default function App() {
     }
   }
 
-  function downloadReportText() {
-    if (!report) return;
-    const blob = new Blob(["\uFEFF", formatReportText(report)], {
-      type: "text/plain;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `bersez-iso-rapor-${report.scan_id.slice(0, 8)}.txt`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
   async function copyText(text: string, key: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -1160,7 +1043,6 @@ export default function App() {
   function resetAll() {
     sessionStorage.removeItem(ACTIVE_SCAN_STORAGE_KEY);
     setAddress("");
-    setNotifyEmail("");
     setTarget(null);
     setScan(null);
     setReport(null);
@@ -1259,7 +1141,6 @@ export default function App() {
     null;
 
   const isScanning = Boolean(scan && ["queued", "running"].includes(scan.status));
-  const emailValid = isValidEmailInput(notifyEmail.trim());
   const selectedSectorMeta =
     SECTOR_OPTIONS.find((opt) => opt.id === sectorProfile) ?? SECTOR_OPTIONS[0];
 
@@ -1269,10 +1150,38 @@ export default function App() {
       : (report?.iso_acceptance_color ?? "green");
   const displayAccStyle = ACCEPTANCE_STYLES[displayAccColor] ?? ACCEPTANCE_STYLES.green;
 
-  const infoRisk25 = report?.info_iso_risk_score_25 ?? 0;
-  const infoMaxL = report?.info_iso_max_likelihood_5 ?? 0;
-  const infoMaxC = report?.info_iso_max_consequence_5 ?? 0;
-  const infoMatrixLevel = report?.info_iso_matrix_level ?? "Çok Düşük";
+  // 2. ISO 0–25 bilgi puanı (0/25 fallback korumalı)
+  const topInfo = infoFindings.reduce<AIAnalysisFinding | null>((best, cur) => {
+    const curScore =
+      cur.iso_risk_score_25 ?? (cur.iso_likelihood_5 ?? 1) * (cur.iso_consequence_5 ?? 1);
+    const bestScore = best
+      ? (best.iso_risk_score_25 ?? (best.iso_likelihood_5 ?? 1) * (best.iso_consequence_5 ?? 1))
+      : -1;
+    return curScore > bestScore ? cur : best;
+  }, null);
+
+  const infoMaxL =
+    report?.info_iso_max_likelihood_5 && report.info_iso_max_likelihood_5 > 0
+      ? report.info_iso_max_likelihood_5
+      : (topInfo?.iso_likelihood_5 ?? 0);
+  const infoMaxC =
+    report?.info_iso_max_consequence_5 && report.info_iso_max_consequence_5 > 0
+      ? report.info_iso_max_consequence_5
+      : (topInfo?.iso_consequence_5 ?? 0);
+  const infoRisk25 =
+    report?.info_iso_risk_score_25 && report.info_iso_risk_score_25 > 0
+      ? report.info_iso_risk_score_25
+      : topInfo
+        ? (topInfo.iso_risk_score_25 ?? infoMaxL * infoMaxC)
+        : 0;
+  const infoMatrixLevel =
+    report?.info_iso_risk_score_25 &&
+    report.info_iso_risk_score_25 > 0 &&
+    report.info_iso_matrix_level
+      ? report.info_iso_matrix_level
+      : topInfo
+        ? resolveIsoLevel(topInfo)
+        : "Çok Düşük";
 
   function renderFindingCard(
     finding: AIAnalysisFinding,
@@ -1413,7 +1322,7 @@ export default function App() {
                     fontSize: 11,
                   }}
                 >
-                  Kapsam Sınırı — Manuel Geliştirici Müdahalesi
+                  Manuel Geliştirici Müdahalesi
                 </span>
               )}
             </div>
@@ -1483,11 +1392,6 @@ export default function App() {
                 <strong>Sonuç / Etki:</strong> {finding.impact}
               </p>
               <p>{finding.description}</p>
-              {finding.patch_scope_note && (
-                <p style={{ fontSize: 12, color: "#94a3b8", marginTop: 6 }}>
-                  <strong>Kapsam Notu:</strong> {finding.patch_scope_note}
-                </p>
-              )}
             </div>
 
             <div className="actions-split">
@@ -1700,7 +1604,7 @@ export default function App() {
           </section>
         )}
 
-        {/* Adım 2: Sektör Profili + E-posta & Yetki Onayı */}
+        {/* Adım 2: Sektör Profili & Yetki Onayı */}
         {target && !scan && (
           <section className="glass-sheet verify-sheet" aria-live="polite">
             <div className="sheet-top">
@@ -1713,7 +1617,7 @@ export default function App() {
 
             <div style={{ margin: "16px 0" }}>
               <span className="kicker" style={{ display: "block", marginBottom: 8 }}>
-                1. HEDEF SEKTÖR VE STANDART PROFİLİ
+                HEDEF SEKTÖR VE STANDART PROFİLİ
               </span>
               <div
                 style={{
@@ -1763,45 +1667,6 @@ export default function App() {
               </small>
             </div>
 
-            <div style={{ margin: "16px 0" }}>
-              <label
-                className="kicker"
-                htmlFor="notify-email-input"
-                style={{ display: "block", marginBottom: 8 }}
-              >
-                2. RAPORUN GÖNDERİLECEĞİ E-POSTA ADRESİNİZ (ZORUNLU)
-              </label>
-              <input
-                autoComplete="email"
-                disabled={busy}
-                id="notify-email-input"
-                onChange={(e) => {
-                  setNotifyEmail(e.target.value);
-                  if (error) setError("");
-                }}
-                placeholder="ör. adiniz@domain.com"
-                required
-                style={{
-                  width: "100%",
-                  boxSizing: "border-box",
-                  padding: "11px 14px",
-                  borderRadius: 10,
-                  border:
-                    notifyEmail.trim() && !emailValid
-                      ? "1px solid rgba(244, 63, 94, 0.75)"
-                      : emailValid
-                        ? "1px solid rgba(16, 185, 129, 0.65)"
-                        : "1px solid rgba(255, 255, 255, 0.18)",
-                  background: "rgba(15, 23, 42, 0.55)",
-                  color: "#f8fafc",
-                  fontSize: 14,
-                  outline: "none",
-                }}
-                type="email"
-                value={notifyEmail}
-              />
-            </div>
-
             <label className="switch-row">
               <input
                 checked={authorizationConfirmed}
@@ -1821,7 +1686,7 @@ export default function App() {
             <div className="sheet-actions">
               <button
                 className="beam-btn"
-                disabled={busy || !authorizationConfirmed || !emailValid}
+                disabled={busy || !authorizationConfirmed}
                 onClick={() => void startScan()}
                 type="button"
               >
@@ -1917,9 +1782,9 @@ export default function App() {
             )}
 
             <div className="bersez-dashboard-grid">
-              {/* ============ SOL SÜTUN: İNDİRME + 5×5 ISO MATRİS + 2. ISO 0–25 BİLGİ + ISO GRAFİKLERİ ============ */}
+              {/* ============ SOL SÜTUN: BAĞLAM + PDF/ZIP + 5×5 MATRİS + 2. ISO BİLGİ + OWASP ============ */}
               <aside className="bersez-left-rail">
-                {/* 1. Hedef & Bağlam + PDF/TXT/ZIP İndirme */}
+                {/* 1. Hedef & Bağlam + PDF / ZIP İndirme */}
                 <div className="bersez-rail-card">
                   <span className="kicker">HEDEF &amp; ISO BAĞLAMI</span>
                   <h2
@@ -1995,7 +1860,6 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* PDF / TXT / ZIP İndirme Butonları Solda */}
                   <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
                     <button
                       className="beam-btn"
@@ -2011,28 +1875,20 @@ export default function App() {
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
                       <button
                         className="whisper-btn whisper-sm"
-                        onClick={downloadReportText}
-                        type="button"
-                      >
-                        TXT Özet
-                      </button>
-                      <button
-                        className="whisper-btn whisper-sm"
                         disabled={archiveBusy}
                         onClick={() => void downloadAllArtifactsArchive()}
                         type="button"
                       >
                         {archiveBusy ? "ZIP…" : "Ham ZIP"}
                       </button>
+                      <button
+                        className="whisper-btn whisper-sm"
+                        onClick={resetAll}
+                        type="button"
+                      >
+                        + Yeni Hedef
+                      </button>
                     </div>
-                    <button
-                      className="whisper-btn whisper-sm"
-                      onClick={resetAll}
-                      style={{ width: "100%", opacity: 0.85 }}
-                      type="button"
-                    >
-                      + Yeni Hedef Tara
-                    </button>
                   </div>
                 </div>
 
@@ -2203,7 +2059,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 3. Ayrı Bilgi & Maruziyet (2. ISO 0–25 Puanlama, matris görseli olmadan) */}
+                {/* 3. Ayrı Bilgi & Maruziyet (2. ISO 0–25 Puanlama) */}
                 <div className="bersez-rail-card">
                   <div
                     style={{
@@ -2257,31 +2113,32 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 4. Saf ISO/IEC 27005 Risk Düzeyi & OWASP Dağılımı */}
+                {/* 4. OWASP Top 10 (2021) Dağılımı */}
                 <div className="bersez-rail-card">
                   <span className="kicker" style={{ display: "block", marginBottom: 8 }}>
-                    ISO 27005 RİSK DÜZEYİ DAĞILIMI
+                    OWASP TOP 10 (2021)
                   </span>
-                  {ISO_RISK_LEVELS.map((lvl) => {
-                    const val = isoDist[lvl] ?? 0;
-                    const maxVal = Math.max(1, ...ISO_RISK_LEVELS.map((k) => isoDist[k] ?? 0));
-                    const pct = val > 0 ? Math.max(12, Math.round((val / maxVal) * 100)) : 0;
-                    return (
-                      <div
-                        key={lvl}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 8,
-                          marginBottom: 5,
-                          fontSize: 11.5,
-                        }}
-                      >
-                        <span style={{ width: 72, color: "#cbd5e1" }}>{lvl}</span>
+                  {owaspEntries.length > 0 ? (
+                    owaspEntries.slice(0, 5).map(([cat, count]) => (
+                      <div key={cat} style={{ marginBottom: 6 }}>
                         <div
                           style={{
-                            flex: 1,
-                            height: 6,
+                            display: "flex",
+                            justifyContent: "space-between",
+                            fontSize: 10.5,
+                            color: "#cbd5e1",
+                            marginBottom: 2,
+                            gap: 6,
+                          }}
+                        >
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {cat}
+                          </span>
+                          <strong style={{ color: "#f8fafc" }}>{count}</strong>
+                        </div>
+                        <div
+                          style={{
+                            height: 5,
                             borderRadius: 4,
                             background: "rgba(255,255,255,0.08)",
                             overflow: "hidden",
@@ -2289,75 +2146,23 @@ export default function App() {
                         >
                           <div
                             style={{
-                              width: `${pct}%`,
+                              width: `${Math.max(10, Math.round((count / maxOwasp) * 100))}%`,
                               height: "100%",
-                              background: ISO_LEVEL_DARK_STYLES[lvl].bar,
+                              background: "#38bdf8",
                             }}
                           />
                         </div>
-                        <strong style={{ width: 18, textAlign: "right", color: "#f8fafc" }}>
-                          {val}
-                        </strong>
                       </div>
-                    );
-                  })}
-
-                  <div
-                    style={{
-                      marginTop: 12,
-                      paddingTop: 10,
-                      borderTop: "1px solid rgba(255,255,255,0.08)",
-                    }}
-                  >
-                    <span className="kicker" style={{ display: "block", marginBottom: 8 }}>
-                      OWASP TOP 10 (2021)
-                    </span>
-                    {owaspEntries.length > 0 ? (
-                      owaspEntries.slice(0, 5).map(([cat, count]) => (
-                        <div key={cat} style={{ marginBottom: 6 }}>
-                          <div
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              fontSize: 10.5,
-                              color: "#cbd5e1",
-                              marginBottom: 2,
-                              gap: 6,
-                            }}
-                          >
-                            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                              {cat}
-                            </span>
-                            <strong style={{ color: "#f8fafc" }}>{count}</strong>
-                          </div>
-                          <div
-                            style={{
-                              height: 5,
-                              borderRadius: 4,
-                              background: "rgba(255,255,255,0.08)",
-                              overflow: "hidden",
-                            }}
-                          >
-                            <div
-                              style={{
-                                width: `${Math.max(10, Math.round((count / maxOwasp) * 100))}%`,
-                                height: "100%",
-                                background: "#38bdf8",
-                              }}
-                            />
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <p style={{ fontSize: 11, color: "#64748b", margin: 0 }}>
-                        Aktif zafiyet OWASP eşleşmesi yok.
-                      </p>
-                    )}
-                  </div>
+                    ))
+                  ) : (
+                    <p style={{ fontSize: 11, color: "#64748b", margin: 0 }}>
+                      Aktif zafiyet OWASP eşleşmesi yok.
+                    </p>
+                  )}
                 </div>
               </aside>
 
-              {/* ============ SAĞ YATAY ALAN: ZAFİYETLER · BİLGİ · BASİT YAMA & ROLLBACK · ISO SoA & ALTYAPI ============ */}
+              {/* ============ SAĞ YATAY ALAN ============ */}
               <div className="bersez-right-main">
                 <div className="segmented-tabs" role="tablist" style={{ margin: 0 }}>
                   <button
@@ -2390,11 +2195,11 @@ export default function App() {
                     role="tab"
                     type="button"
                   >
-                    ISO SoA, Kapsam &amp; Altyapı
+                    ISO SoA &amp; Altyapı
                   </button>
                 </div>
 
-                {/* SEKME 1: ZAFİYETLER (SAF ISO/IEC 27005 RİSK DEĞERLENDİRMESİ) */}
+                {/* SEKME 1: ZAFİYETLER */}
                 {activeTab === "findings" && (
                   <section className="tab-pane" style={{ marginTop: 0 }}>
                     {report.executive_summary && (
@@ -2516,10 +2321,8 @@ export default function App() {
                       <p>
                         Bu panel <strong>her hatayı değil</strong>, yalnızca canlı siteyi bozmayacak{" "}
                         <strong>7 basit tek-satırlık HTTP başlığı ekleme/çıkarma kuralını</strong>{" "}
-                        uygular (<code>nginx.conf, Caddyfile, .htaccess, vercel.json</code>). CSP,
-                        COEP/COOP/CORP, Cache-Control, TLS, SSH ve uygulama kodu bilinçli olarak
-                        manuel geliştirici kapsamındadır. Orijinal dosya <strong>v1</strong> olarak
-                        yedeklenir; beğenmezseniz tek tıkla eski dosyaya dönebilirsiniz.
+                        uygular (<code>nginx.conf, Caddyfile, .htaccess, vercel.json</code>). Orijinal
+                        dosya <strong>v1</strong> olarak yedeklenir; tek tıkla eski sürüme dönebilirsiniz.
                       </p>
                     </div>
 
@@ -2872,7 +2675,7 @@ export default function App() {
                   </section>
                 )}
 
-                {/* SEKME 4: ISO SoA, KAPSAM vs. MEZUNİYET YOL HARİTASI & ALTYAPI */}
+                {/* SEKME 4: ISO SoA & ALTYAPI */}
                 {activeTab === "infra" && (
                   <section className="tab-pane" style={{ marginTop: 0 }}>
                     {report.soa_entries && report.soa_entries.length > 0 && (
@@ -2949,57 +2752,8 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* Gerçek Kapsam Sınırları vs. Mezuniyet Projesi (Faz 2) */}
-                    {((report.scope_boundaries && report.scope_boundaries.length > 0) ||
-                      (report.future_roadmap && report.future_roadmap.length > 0)) && (
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-                          gap: 14,
-                          marginBottom: 16,
-                        }}
-                      >
-                        <div className="summary-glass" style={{ margin: 0 }}>
-                          <span className="kicker">GERÇEK KAPSAM SINIRLARI (MİMARİ / DOĞAL)</span>
-                          <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12.5, lineHeight: 1.55, color: "#cbd5e1" }}>
-                            {(report.scope_boundaries ?? []).map((b, i) => (
-                              <li key={`b-${i}`} style={{ marginBottom: 4 }}>
-                                {b}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-
-                        <div
-                          className="summary-glass"
-                          style={{
-                            margin: 0,
-                            borderColor: "rgba(56, 189, 248, 0.35)",
-                            background: "rgba(56, 189, 248, 0.06)",
-                          }}
-                        >
-                          <span className="kicker">MEZUNİYET PROJESİ (FAZ 2) YOL HARİTASI</span>
-                          <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12.5, lineHeight: 1.55, color: "#e0f2fe" }}>
-                            {(report.future_roadmap ?? []).map((r, i) => (
-                              <li key={`r-${i}`} style={{ marginBottom: 4 }}>
-                                {r}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
-                    )}
-
-                    {report.risk_assessment_methodology && (
-                      <div className="summary-glass" style={{ marginBottom: 14 }}>
-                        <span className="kicker">ISO/IEC 27005:2022 METODOLOJİSİ</span>
-                        <p>{report.risk_assessment_methodology}</p>
-                      </div>
-                    )}
-
                     {report.detected_stack && report.detected_stack.length > 0 && (
-                      <div className="summary-glass" style={{ marginBottom: 18 }}>
+                      <div className="summary-glass" style={{ marginBottom: 16 }}>
                         <span className="kicker">TESPİT EDİLEN TEKNOLOJİ YIĞINI</span>
                         <p>{report.detected_stack.join(" · ")}</p>
                       </div>
@@ -3024,46 +2778,70 @@ export default function App() {
                       ))}
                     </div>
 
-                    <h3 className="pane-heading" style={{ marginTop: 22 }}>
-                      8 Analiz Aşaması ve Ham Çıktılar
-                    </h3>
-                    <div className="infra-grid">
-                      {report.engines.map((engine) => {
-                        const msg =
-                          ENGINE_STATUS_DESC[engine.status] ??
-                          `Durum: ${ENGINE_STATUS_TR[engine.status]}`;
-                        return (
-                          <div className="infra-card" key={engine.tool_name}>
-                            <div className="infra-top">
-                              <strong>
-                                {ENGINE_TITLES[engine.tool_name] ?? "Güvenlik Analizi"}
-                              </strong>
-                              <span className={`eng-pill eng-${engine.status}`}>
-                                {ENGINE_STATUS_TR[engine.status]}
-                              </span>
-                            </div>
-                            <p>{msg}</p>
-                            <div
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: 12,
-                                marginTop: 10,
-                              }}
-                            >
-                              <small>{engine.findings.length} ham bulgu</small>
-                              <button
-                                className="whisper-btn whisper-sm"
-                                onClick={() => void downloadSingleEngineArtifact(engine.tool_name)}
-                                type="button"
+                    <div className="summary-glass" style={{ marginTop: 18 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: 8,
+                          gap: 8,
+                        }}
+                      >
+                        <span className="kicker">8 ANALİZ AŞAMASI ÖZETİ</span>
+                        <button
+                          className="whisper-btn whisper-sm"
+                          disabled={archiveBusy}
+                          onClick={() => void downloadAllArtifactsArchive()}
+                          type="button"
+                        >
+                          {archiveBusy ? "Hazırlanıyor…" : "Tüm Ham Çıktıları İndir (ZIP)"}
+                        </button>
+                      </div>
+                      <div style={{ overflowX: "auto" }}>
+                        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                          <thead>
+                            <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.14)" }}>
+                              <th style={{ textAlign: "left", padding: "6px 8px", color: "#94a3b8" }}>
+                                Analiz Aşaması
+                              </th>
+                              <th style={{ textAlign: "center", padding: "6px 8px", color: "#94a3b8" }}>
+                                Durum
+                              </th>
+                              <th style={{ textAlign: "right", padding: "6px 8px", color: "#94a3b8" }}>
+                                Ham Bulgu
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {report.engines.map((engine) => (
+                              <tr
+                                key={engine.tool_name}
+                                style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}
                               >
-                                Ham Dosyayı İndir
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                                <td style={{ padding: "6px 8px", color: "#f8fafc", fontWeight: 500 }}>
+                                  {ENGINE_TITLES[engine.tool_name] ?? "Güvenlik Analizi"}
+                                </td>
+                                <td style={{ padding: "6px 8px", textAlign: "center" }}>
+                                  <span className={`eng-pill eng-${engine.status}`}>
+                                    {ENGINE_STATUS_TR[engine.status]}
+                                  </span>
+                                </td>
+                                <td
+                                  style={{
+                                    padding: "6px 8px",
+                                    textAlign: "right",
+                                    color: "#cbd5e1",
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {engine.findings.length}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   </section>
                 )}
